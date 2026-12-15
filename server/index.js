@@ -37,8 +37,7 @@ app.get('/health', (req, res) => {
         status: 'ok',
         uptime: Math.round(process.uptime()),
         activeAircrafts: game.aircrafts.size,
-        paused: game.paused,
-        simSpeed: game.simSpeed
+        paused: game.paused
     });
 });
 

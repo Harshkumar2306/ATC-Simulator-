@@ -14,16 +14,15 @@ class GameServer {
         this.logs = [];
         this.isRunning = false;
         this.paused = false;
-        this.simSpeed = 1; // 1x, 2x, 4x
         this.tickRate = 50; // ms (20 updates/sec)
         this.intervals = []; // Tracked so the simulation can be cleanly stopped
+        this.gateCounter = 0;
         this.metrics = {
             landed: 0,
             departed: 0,
             goArounds: 0,
             crashed: 0,
-            diverted: 0,
-            score: 0
+            diverted: 0
         };
 
         // Initialize Runways
@@ -41,6 +40,13 @@ class GameServer {
 
     addRunway(id, name) {
         this.runways.set(id, new Runway(id, name));
+    }
+
+    allocateGateX() {
+        const bays = [-7.5, -4.5, -1.5, 1.5, 4.5, 7.5];
+        const x = bays[this.gateCounter % bays.length];
+        this.gateCounter += 1;
+        return x;
     }
 
     spawnAircraft(type) {
@@ -89,7 +95,7 @@ class GameServer {
 
     update() {
         if (!this.paused) {
-            const dt = (this.tickRate / 1000) * this.simSpeed;
+            const dt = this.tickRate / 1000;
 
             // Update weather
             this.weather.update(dt);
@@ -105,16 +111,12 @@ class GameServer {
                     // Update KPIs
                     if (aircraft.status === 'CRASHED') {
                         this.metrics.crashed += 1;
-                        this.metrics.score = Math.max(0, this.metrics.score - 500);
                     } else if (aircraft.status === 'DIVERTED/LOST') {
                         this.metrics.diverted += 1;
-                        this.metrics.score = Math.max(0, this.metrics.score - 100);
                     } else if (aircraft.type === 'DEPARTURE') {
                         this.metrics.departed += 1;
-                        this.metrics.score += 150;
                     } else {
                         this.metrics.landed += 1;
-                        this.metrics.score += aircraft.emergency ? 300 : 200;
                     }
 
                     // Add to history
@@ -142,23 +144,6 @@ class GameServer {
             case 'TOGGLE_PAUSE':
                 this.paused = !this.paused;
                 this.log(this.paused ? 'SIMULATION PAUSED by controller.' : 'SIMULATION RESUMED.', 'CMD');
-                this.io.emit('gameState', this.getState());
-                return;
-            case 'SET_SIM_SPEED': {
-                const spd = Number(payload.speed);
-                if ([1, 2, 4].includes(spd)) {
-                    this.simSpeed = spd;
-                    this.log(`Simulation time scale set to ${spd}x.`, 'CMD');
-                    this.io.emit('gameState', this.getState());
-                }
-                return;
-            }
-            case 'SPAWN_AIRCRAFT':
-                if (this.aircrafts.size >= 20) {
-                    this.log('Airspace at maximum capacity (20 flights).', 'WARN');
-                } else {
-                    this.spawnAircraft(payload.flightType);
-                }
                 this.io.emit('gameState', this.getState());
                 return;
             case 'TOGGLE_RUNWAY_MAINTENANCE': {
@@ -248,7 +233,6 @@ class GameServer {
             conflicts: this.conflicts || [],
             logs: this.logs,
             paused: this.paused,
-            simSpeed: this.simSpeed,
             metrics: this.metrics
         };
     }

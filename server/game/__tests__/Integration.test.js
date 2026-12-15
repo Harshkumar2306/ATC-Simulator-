@@ -255,14 +255,12 @@ describe('GameServer Integration Tests', () => {
         expect(ac.y).toBeCloseTo(0, 5);
     });
 
-    test('Integration: simulation pause, speed scale, manual spawn, and runway maintenance commands', () => {
-        const initialCount = gameServer.aircrafts.size;
-
-        gameServer.handleCommand({ type: 'SPAWN_AIRCRAFT', payload: { flightType: 'DEPARTURE' } });
-        expect(gameServer.aircrafts.size).toBe(initialCount + 1);
-
-        gameServer.handleCommand({ type: 'SET_SIM_SPEED', payload: { speed: 4 } });
-        expect(gameServer.simSpeed).toBe(4);
+    test('Integration: simulation pause, gate bay spacing, and runway maintenance commands', () => {
+        const dep1 = gameServer.spawnAircraft('DEPARTURE');
+        const dep2 = gameServer.spawnAircraft('DEPARTURE');
+        expect(dep1.y).toBe(3);
+        expect(dep2.y).toBe(3);
+        expect(dep1.x).not.toBe(dep2.x); // Parked in separate terminal bays
 
         gameServer.handleCommand({ type: 'TOGGLE_PAUSE' });
         expect(gameServer.paused).toBe(true);
@@ -298,6 +296,5 @@ describe('GameServer Integration Tests', () => {
         arrival.setState('FINISHED');
         gameServer.update();
         expect(gameServer.metrics.landed).toBe(1);
-        expect(gameServer.metrics.score).toBe(200);
     });
 });

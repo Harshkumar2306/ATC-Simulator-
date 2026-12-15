@@ -12,12 +12,8 @@ import {
   Radio,
   Play,
   Pause,
-  Plus,
   Volume2,
   VolumeX,
-  HelpCircle,
-  X,
-  Trophy,
   AlertOctagon
 } from 'lucide-react';
 
@@ -27,7 +23,6 @@ function App() {
   const [connected, setConnected] = useState(false);
   const [selectedAircraftId, setSelectedAircraftId] = useState(null);
   const [muted, setMuted] = useState(() => sound.isMuted());
-  const [showShortcuts, setShowShortcuts] = useState(false);
   const [viewMode, setViewMode] = useState(() => {
     return localStorage.getItem('atc_token') ? 'controller' : 'login';
   });
@@ -112,13 +107,10 @@ function App() {
         handleCommand('TOGGLE_PAUSE');
       } else if (e.code === 'Escape') {
         setSelectedAircraftId(null);
-        setShowShortcuts(false);
       } else if (e.key.toLowerCase() === 'm') {
         const next = !sound.isMuted();
         sound.setMuted(next);
         setMuted(next);
-      } else if (e.key === '?') {
-        setShowShortcuts(v => !v);
       }
     };
 
@@ -170,9 +162,7 @@ function App() {
     logs = [],
     weather = null,
     conflicts = [],
-    paused = false,
-    simSpeed = 1,
-    metrics = { landed: 0, departed: 0, goArounds: 0, crashed: 0, score: 0 }
+    paused = false
   } = gameState || {};
 
   const activeRA = conflicts.filter(c => c.type === 'RA').length;
@@ -189,25 +179,12 @@ function App() {
           </div>
           <div>
             <h1 className="text-base lg:text-lg font-bold text-slate-100 tracking-tight leading-none">ATC COMMAND</h1>
-            <p className="text-slate-500 text-[10px] uppercase tracking-widest mt-1">Terminal Radar Approach Control</p>
+            <p className="text-slate-500 text-[10px] uppercase tracking-widest mt-1">Airport Traffic Control System</p>
           </div>
         </div>
 
-        {/* Center KPI & Simulation Toolbar */}
+        {/* Right Actions: TCAS Alert, Pause, Audio, Exports, Connection */}
         <div className="flex flex-wrap items-center gap-2 lg:gap-3">
-          {/* Operational Score & Metrics */}
-          <div className="hidden xl:flex items-center gap-3 bg-slate-950/75 border border-slate-800 rounded-lg px-3 py-1.5 text-[11px] font-mono">
-            <div className="flex items-center gap-1.5 text-amber-400 font-bold" title="Controller Efficiency Score">
-              <Trophy size={13} />
-              <span>{metrics.score}</span>
-            </div>
-            <span className="text-slate-700">|</span>
-            <span className="text-emerald-400">ARR {metrics.landed}</span>
-            <span className="text-sky-400">DEP {metrics.departed}</span>
-            {metrics.crashed > 0 && <span className="text-red-400 font-bold">CRASH {metrics.crashed}</span>}
-          </div>
-
-          {/* TCAS Alert Indicator */}
           {(activeRA > 0 || activeTA > 0) && (
             <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-mono font-bold animate-pulse ${
               activeRA > 0
@@ -219,116 +196,58 @@ function App() {
             </div>
           )}
 
-          {/* Simulation Controls */}
-          <div className="flex items-center gap-1 bg-slate-950/80 border border-slate-800 rounded-lg p-1">
-            <button
-              onClick={() => {
-                sound.playClick();
-                handleCommand('TOGGLE_PAUSE');
-              }}
-              title="Pause / Resume Simulation (Space)"
-              className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono font-bold transition-colors ${
-                paused
-                  ? 'bg-amber-600/90 text-white'
-                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-              }`}
-            >
-              {paused ? <Play size={12} /> : <Pause size={12} />}
-              <span className="hidden sm:inline">{paused ? 'RESUME' : 'PAUSE'}</span>
-            </button>
+          <button
+            onClick={() => {
+              sound.playClick();
+              handleCommand('TOGGLE_PAUSE');
+            }}
+            title="Pause / Resume Simulation (Space)"
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-mono font-bold border transition-colors ${
+              paused
+                ? 'bg-amber-600/90 border-amber-500 text-white'
+                : 'border-slate-700 text-slate-300 hover:bg-slate-800 hover:text-white'
+            }`}
+          >
+            {paused ? <Play size={12} /> : <Pause size={12} />}
+            <span>{paused ? 'RESUME' : 'PAUSE'}</span>
+          </button>
 
-            <div className="h-4 w-px bg-slate-800 mx-0.5" />
+          <button
+            onClick={toggleMute}
+            title={muted ? 'Unmute Radio & TCAS Audio (M)' : 'Mute Audio (M)'}
+            className={`p-1.5 rounded border transition-colors ${
+              muted
+                ? 'border-slate-800 text-slate-500 hover:text-slate-300'
+                : 'border-emerald-800/60 bg-emerald-950/40 text-emerald-400 hover:bg-emerald-900/40'
+            }`}
+          >
+            {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+          </button>
 
-            {[1, 2, 4].map(spd => (
-              <button
-                key={spd}
-                onClick={() => {
-                  sound.playClick();
-                  handleCommand('SET_SIM_SPEED', null, { speed: spd });
-                }}
-                className={`px-1.5 py-1 rounded text-[10px] font-mono font-bold transition-colors ${
-                  simSpeed === spd
-                    ? 'bg-emerald-600/80 text-white'
-                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-                }`}
-              >
-                {spd}x
-              </button>
-            ))}
+          <a
+            href={(import.meta.env.VITE_API_URL || '') + '/export'}
+            className="text-[11px] font-mono uppercase tracking-wider px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-slate-300 transition-colors"
+          >
+            CSV
+          </a>
+          <a
+            href={(import.meta.env.VITE_API_URL || '') + '/export/pdf'}
+            className="text-[11px] font-mono uppercase tracking-wider px-2.5 py-1 rounded border border-emerald-900/60 hover:bg-emerald-900/30 text-emerald-400 transition-colors"
+          >
+            PDF Report
+          </a>
+          <button
+            onClick={handleLogout}
+            className="text-[11px] text-slate-500 hover:text-slate-200 font-mono uppercase tracking-wider px-2 py-1"
+          >
+            [ Logout ]
+          </button>
 
-            <div className="h-4 w-px bg-slate-800 mx-0.5" />
-
-            <button
-              onClick={() => {
-                sound.playClick();
-                handleCommand('SPAWN_AIRCRAFT', null, { flightType: 'ARRIVAL' });
-              }}
-              title="Spawn Inbound Arrival"
-              className="flex items-center gap-0.5 px-2 py-1 rounded text-[10px] font-mono font-bold text-emerald-400 hover:bg-emerald-950/60 transition-colors"
-            >
-              <Plus size={11} /> ARR
-            </button>
-            <button
-              onClick={() => {
-                sound.playClick();
-                handleCommand('SPAWN_AIRCRAFT', null, { flightType: 'DEPARTURE' });
-              }}
-              title="Spawn Gate Departure"
-              className="flex items-center gap-0.5 px-2 py-1 rounded text-[10px] font-mono font-bold text-sky-400 hover:bg-sky-950/60 transition-colors"
-            >
-              <Plus size={11} /> DEP
-            </button>
-          </div>
-        </div>
-
-        {/* Right Actions: Exports, Audio, Help, Connection */}
-        <div className="flex items-center gap-2 lg:gap-3">
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={toggleMute}
-              title={muted ? 'Unmute Radio & TCAS Audio (M)' : 'Mute Audio (M)'}
-              className={`p-1.5 rounded border transition-colors ${
-                muted
-                  ? 'border-slate-800 text-slate-500 hover:text-slate-300'
-                  : 'border-emerald-800/60 bg-emerald-950/40 text-emerald-400 hover:bg-emerald-900/40'
-              }`}
-            >
-              {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
-            </button>
-
-            <button
-              onClick={() => setShowShortcuts(true)}
-              title="Keyboard & Radar Shortcuts (?)"
-              className="p-1.5 rounded border border-slate-800 text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
-            >
-              <HelpCircle size={14} />
-            </button>
-
-            <a
-              href={(import.meta.env.VITE_API_URL || '') + '/export'}
-              className="text-[11px] font-mono uppercase tracking-wider px-2.5 py-1 rounded border border-slate-700 hover:bg-slate-800 text-slate-300 transition-colors"
-            >
-              CSV
-            </a>
-            <a
-              href={(import.meta.env.VITE_API_URL || '') + '/export/pdf'}
-              className="text-[11px] font-mono uppercase tracking-wider px-2.5 py-1 rounded border border-emerald-900/60 hover:bg-emerald-900/30 text-emerald-400 transition-colors"
-            >
-              PDF
-            </a>
-            <button
-              onClick={handleLogout}
-              className="text-[11px] text-slate-500 hover:text-slate-200 font-mono uppercase tracking-wider px-2 py-1"
-            >
-              [ Logout ]
-            </button>
-          </div>
-
-          <div className={`flex items-center gap-2 text-[11px] font-mono px-2.5 py-1 rounded-full ${
+          <div className={`flex items-center gap-2 text-[11px] font-mono px-3 py-1 rounded-full ${
             connected ? 'bg-emerald-900/30 text-emerald-400 border border-emerald-800' : 'bg-red-900/30 text-red-400 border border-red-800'
           }`}>
             <span className={`w-2 h-2 rounded-full ${connected ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
-            <span className="hidden sm:inline">{connected ? 'ONLINE' : 'OFFLINE'}</span>
+            <span className="hidden sm:inline">{connected ? 'SYSTEM ONLINE' : 'OFFLINE'}</span>
           </div>
         </div>
       </header>
@@ -371,7 +290,7 @@ function App() {
           <div className="absolute top-3 left-3 z-10 flex items-center gap-2 bg-slate-950/85 backdrop-blur px-3 py-1.5 rounded border border-slate-700/60">
             <Radio size={13} className={paused ? 'text-amber-400' : 'text-emerald-500 animate-pulse'} />
             <span className={`text-[11px] font-mono font-bold ${paused ? 'text-amber-400' : 'text-emerald-400'}`}>
-              {paused ? 'RADAR HOLD' : `RADAR ACTIVE • ${simSpeed}x`}
+              {paused ? 'RADAR HOLD' : 'RADAR ACTIVE'}
             </span>
           </div>
 
@@ -387,50 +306,6 @@ function App() {
           />
         </div>
       </main>
-
-      {/* Shortcuts Modal */}
-      {showShortcuts && (
-        <div
-          className="fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4"
-          onClick={() => setShowShortcuts(false)}
-        >
-          <div
-            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl animate-fade-slide"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-sm font-mono font-bold uppercase tracking-wider text-emerald-400">
-                Controller Quick Reference
-              </h3>
-              <button onClick={() => setShowShortcuts(false)} className="text-slate-400 hover:text-white">
-                <X size={16} />
-              </button>
-            </div>
-            <div className="space-y-2.5 text-xs font-mono text-slate-300">
-              <div className="flex justify-between border-b border-slate-800 pb-1.5">
-                <span className="text-slate-400">Click Blip / Flight Strip</span>
-                <span className="text-sky-300">Select & Track Flight</span>
-              </div>
-              <div className="flex justify-between border-b border-slate-800 pb-1.5">
-                <span className="text-slate-400">Shift + Click Radar Scope</span>
-                <span className="text-sky-300">Vector Selected Heading</span>
-              </div>
-              <div className="flex justify-between border-b border-slate-800 pb-1.5">
-                <span className="text-slate-400">Space</span>
-                <span className="text-emerald-300">Pause / Resume Sim</span>
-              </div>
-              <div className="flex justify-between border-b border-slate-800 pb-1.5">
-                <span className="text-slate-400">M</span>
-                <span className="text-emerald-300">Mute / Unmute Audio</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400">Esc</span>
-                <span className="text-emerald-300">Deselect Aircraft</span>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

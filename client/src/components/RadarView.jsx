@@ -9,24 +9,6 @@ const vectorToHeading = (dx, dy) => {
 
 const headingToRadians = (h) => (h - 90) * (Math.PI / 180);
 
-const LABEL_ANGLES = [
-    -Math.PI / 4,      // NE
-    Math.PI / 4,       // SE
-    -3 * Math.PI / 4,  // NW
-    3 * Math.PI / 4,   // SW
-    -Math.PI / 2,      // N
-    Math.PI / 2,       // S
-    0,                 // E
-    Math.PI            // W
-];
-const LABEL_RINGS = [18, 36, 58, 84];
-
-const rectsOverlapArea = (a, b, pad = 4) => {
-    const ox = Math.max(0, Math.min(a.x + a.w + pad, b.x + b.w + pad) - Math.max(a.x - pad, b.x - pad));
-    const oy = Math.max(0, Math.min(a.y + a.h + pad, b.y + b.h + pad) - Math.max(a.y - pad, b.y - pad));
-    return ox * oy;
-};
-
 const closestPointOnRect = (px, py, rx, ry, rw, rh) => ({
     x: Math.max(rx, Math.min(px, rx + rw)),
     y: Math.max(ry, Math.min(py, ry + rh))
@@ -101,7 +83,6 @@ const RadarView = ({
     const hoveredIdRef = useRef(null);
     const sweepAngleRef = useRef(0);
     const hitBoxesRef = useRef([]);
-    const labelStateRef = useRef(new Map());
     const viewportRef = useRef({ width: 800, height: 800, centerX: 400, centerY: 400, scale: 3.3 });
 
     useEffect(() => {
@@ -461,13 +442,10 @@ const RadarView = ({
                 ctx.restore();
             });
 
-            // Maintain history & label state for active aircraft
+            // Maintain history for active aircraft
             const currentIds = new Set(aircraftsRef.current.map(a => a.id));
             for (const id of historyMap.current.keys()) {
                 if (!currentIds.has(id)) historyMap.current.delete(id);
-            }
-            for (const id of labelStateRef.current.keys()) {
-                if (!currentIds.has(id)) labelStateRef.current.delete(id);
             }
 
             // Client-side Extrapolation (skip when paused or stationary)
@@ -521,10 +499,25 @@ const RadarView = ({
             });
 
             // Pass 1: Draw Flight Paths, Breadcrumb Dots, Reticles, Jet Icons & Velocity Leaders
-            const prevHoverId = hoveredIdRef.current;
-            const airborneItems = [];
-            const parkedItems = [];
+            const nextHitBoxes = [];
+            let hoveredId = null;
+            let closestHoverDist = 16;
+            const labelItems = [];
             const strobeOn = Math.sin(time / 140) > 0.65;
+
+            // Find closest plane under cursor first so only one aircraft highlights at a time
+            if (mouse) {
+                aircraftsRef.current.forEach(ac => {
+                    if (ac.state === 'FINISHED') return;
+                    const ax = centerX + ac.x * scale;
+                    const ay = centerY + ac.y * scale;
+                    const d = Math.hypot(mouse.x - ax, mouse.y - ay);
+                    if (d < closestHoverDist) {
+                        closestHoverDist = d;
+                        hoveredId = ac.id;
+                    }
+                });
+            }
 
             aircraftsRef.current.forEach(ac => {
                 if (ac.state === 'FINISHED') return;
@@ -532,7 +525,7 @@ const RadarView = ({
                 const x = centerX + ac.x * scale;
                 const y = centerY + ac.y * scale;
                 const isSelected = ac.id === curSelectedId;
-                const isHovered = prevHoverId === ac.id || (mouse && Math.hypot(mouse.x - x, mouse.y - y) < 14);
+                const isHovered = ac.id === hoveredId;
 
                 // Track history dots for moving aircraft
                 if (!historyMap.current.has(ac.id)) historyMap.current.set(ac.id, []);
@@ -615,7 +608,7 @@ const RadarView = ({
                 if (isSelected || isHovered) {
                     ctx.save();
                     ctx.translate(x, y);
-                    ctx.strokeStyle = isSelected ? '#38bdf8' : 'rgba(226, 232, 240, 0.65)';
+                    ctx.strokeStyle = isSelected ? '#38bdf8' : 'rgba(226, 232, 240, 0.7)';
                     ctx.lineWidth = isSelected ? 1.5 : 1;
                     const ringR = isSelected ? 11 + Math.sin(time / 200) * 1.2 : 10;
                     ctx.beginPath();
@@ -646,181 +639,60 @@ const RadarView = ({
                     ctx.restore();
                 }
 
-                if (ac.state === 'PARKED' && !isSelected && !isHovered) {
-                    parkedItems.push({ ac, x, y, color, isSelected, isHovered });
-                } else {
-                    airborneItems.push({ ac, x, y, color, isSelected, isHovered });
+                nextHitBoxes.push({ id: ac.id, x, y, lblX: x, lblY: y, boxW: 0, boxH: 0 });
+
+                // Show stationary data tag ONLY when hovered or selected (zero jumping, zero clutter)
+                if (isHovered || isSelected) {
+                    labelItems.push({ ac, x, y, color, isSelected });
                 }
             });
 
-            // Pass 2: Clean Ground Tags for Parked Gate Aircraft (no leader lines crossing runways!)
-            const nextHitBoxes = [];
-            let hoveredId = null;
+            // Pass 2: Render Stationary-Offset Data Tag for Hovered / Selected Aircraft (Selected drawn last)
+            labelItems.sort((a, b) => (a.isSelected === b.isSelected ? 0 : a.isSelected ? 1 : -1));
+            labelItems.forEach(({ ac, x, y, color, isSelected }) => {
+                const boxW = 94;
+                const boxH = 42;
+                const lblX = Math.max(10, Math.min(width - boxW - 10, x + 14));
+                const lblY = Math.max(46, Math.min(height - boxH - 46, y - 24));
 
-            parkedItems.forEach(item => {
-                const { ac, x, y, color } = item;
-                const boxW = 44;
-                const boxH = 12;
-                const lblX = x - boxW / 2;
-                const lblY = y + 7;
-
-                if (mouse && (Math.hypot(mouse.x - x, mouse.y - y) < 12 || (mouse.x >= lblX && mouse.x <= lblX + boxW && mouse.y >= lblY && mouse.y <= lblY + boxH))) {
-                    hoveredId = ac.id;
-                }
-                nextHitBoxes.push({ id: ac.id, x, y, lblX, lblY, boxW, boxH });
-
-                ctx.fillStyle = 'rgba(7, 13, 24, 0.72)';
-                ctx.fillRect(lblX, lblY, boxW, boxH);
-                ctx.fillStyle = color;
-                ctx.globalAlpha = 0.75;
-                ctx.font = '9px "Space Mono", monospace';
-                ctx.textAlign = 'center';
-                ctx.fillText(ac.callsign, x, lblY + 9);
-                ctx.textAlign = 'left';
-                ctx.globalAlpha = 1.0;
-            });
-
-            // Pass 3: Anti-Overlap STARS Tag Placement for Moving / Selected Aircraft
-            const prioritySort = [...airborneItems].sort((a, b) => {
-                if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
-                if (a.isHovered !== b.isHovered) return a.isHovered ? -1 : 1;
-                if (a.ac.emergency !== b.ac.emergency) return a.ac.emergency ? -1 : 1;
-                return (b.ac.altitude || 0) - (a.ac.altitude || 0);
-            });
-
-            const airportExclusion = {
-                x: centerX - 18 * scale,
-                y: centerY - 8 * scale,
-                w: 36 * scale,
-                h: 22 * scale
-            };
-            const placedBoxes = [];
-
-            prioritySort.forEach(item => {
-                const { ac, x, y, isSelected, isHovered } = item;
-                const expanded = isSelected || isHovered;
-                const boxW = expanded ? 88 : 74;
-                const boxH = expanded ? 40 : 25;
-
-                const prevState = labelStateRef.current.get(ac.id);
-                let bestCandidate = null;
-                let bestScore = Infinity;
-
-                for (let rIdx = 0; rIdx < LABEL_RINGS.length; rIdx++) {
-                    const dist = LABEL_RINGS[rIdx];
-                    for (let aIdx = 0; aIdx < LABEL_ANGLES.length; aIdx++) {
-                        const ang = LABEL_ANGLES[aIdx];
-                        const cx = x + Math.cos(ang) * (dist + boxW * 0.42);
-                        const cy = y + Math.sin(ang) * (dist + boxH * 0.42);
-                        const bx = Math.max(10, Math.min(width - boxW - 10, cx - boxW / 2));
-                        const by = Math.max(46, Math.min(height - boxH - 46, cy - boxH / 2));
-                        const candidateRect = { x: bx, y: by, w: boxW, h: boxH };
-
-                        let score = dist * 2.2 + aIdx * 3;
-                        const slotKey = `${rIdx}:${aIdx}`;
-                        if (prevState && prevState.slotKey === slotKey) {
-                            score -= 55;
-                        }
-
-                        for (let p = 0; p < placedBoxes.length; p++) {
-                            const area = rectsOverlapArea(candidateRect, placedBoxes[p], 6);
-                            if (area > 0) score += 12000 + area * 12;
-                        }
-
-                        const rwyOverlap = rectsOverlapArea(candidateRect, airportExclusion, 3);
-                        if (rwyOverlap > 0) score += 4500 + rwyOverlap * 4;
-
-                        for (let k = 0; k < airborneItems.length; k++) {
-                            const bp = airborneItems[k];
-                            const nearest = closestPointOnRect(bp.x, bp.y, bx, by, boxW, boxH);
-                            if (Math.hypot(bp.x - nearest.x, bp.y - nearest.y) < 11) score += 3200;
-                        }
-
-                        if (score < bestScore) {
-                            bestScore = score;
-                            bestCandidate = { bx, by, slotKey };
-                        }
-                    }
-                }
-
-                let lblX = bestCandidate.bx;
-                let lblY = bestCandidate.by;
-                if (prevState && !isPaused) {
-                    lblX = prevState.x + (bestCandidate.bx - prevState.x) * 0.25;
-                    lblY = prevState.y + (bestCandidate.by - prevState.y) * 0.25;
-                }
-                labelStateRef.current.set(ac.id, { x: lblX, y: lblY, slotKey: bestCandidate.slotKey });
-                placedBoxes.push({ x: lblX, y: lblY, w: boxW, h: boxH });
-
-                item.lblX = lblX;
-                item.lblY = lblY;
-                item.boxW = boxW;
-                item.boxH = boxH;
-                item.expanded = expanded;
-            });
-
-            // Pass 4: Render Clean Borderless STARS Data Tags (Selected/Hovered drawn last)
-            const drawOrder = [...prioritySort].reverse();
-            drawOrder.forEach(item => {
-                const { ac, x, y, color, isSelected, lblX, lblY, boxW, boxH, expanded } = item;
-
-                if (mouse && (Math.hypot(mouse.x - x, mouse.y - y) < 14 || (mouse.x >= lblX && mouse.x <= lblX + boxW && mouse.y >= lblY && mouse.y <= lblY + boxH))) {
-                    hoveredId = ac.id;
-                }
-
-                nextHitBoxes.push({ id: ac.id, x, y, lblX, lblY, boxW, boxH });
-
-                // Crisp leader line from jet icon to tag edge
                 const attach = closestPointOnRect(x, y, lblX, lblY, boxW, boxH);
                 ctx.beginPath();
                 ctx.moveTo(x, y);
                 ctx.lineTo(attach.x, attach.y);
                 ctx.strokeStyle = isSelected ? '#38bdf8' : color;
-                ctx.lineWidth = isSelected ? 1.2 : 0.85;
-                ctx.globalAlpha = isSelected ? 0.9 : 0.45;
+                ctx.lineWidth = 1.1;
+                ctx.globalAlpha = 0.85;
                 ctx.stroke();
                 ctx.globalAlpha = 1.0;
 
-                // Subtle translucent backdrop (no heavy opaque rectangles obscuring the scope)
-                ctx.fillStyle = expanded ? 'rgba(10, 22, 40, 0.86)' : 'rgba(7, 13, 24, 0.58)';
+                ctx.fillStyle = 'rgba(7, 13, 24, 0.9)';
                 ctx.fillRect(lblX, lblY, boxW, boxH);
+                ctx.strokeStyle = isSelected ? '#38bdf8' : color;
+                ctx.lineWidth = isSelected ? 1.3 : 1;
+                ctx.strokeRect(lblX, lblY, boxW, boxH);
 
-                if (expanded) {
-                    ctx.strokeStyle = isSelected ? '#38bdf8' : 'rgba(148, 163, 184, 0.65)';
-                    ctx.lineWidth = isSelected ? 1.3 : 1;
-                    ctx.strokeRect(lblX, lblY, boxW, boxH);
-                }
-
-                // Line 1: Callsign (+ Emergency / Wake when expanded)
+                // Line 1: Callsign & Wake/Type
                 ctx.fillStyle = color;
                 ctx.font = 'bold 10px "Space Mono", monospace';
-                ctx.fillText(ac.callsign, lblX + 4, lblY + 11);
+                ctx.fillText(ac.callsign, lblX + 5, lblY + 12);
 
-                if (expanded) {
-                    ctx.fillStyle = '#94a3b8';
-                    ctx.font = '9px "Space Mono", monospace';
-                    ctx.fillText(`${ac.type.charAt(0)}/${ac.wakeCategory || 'M'}`, lblX + 56, lblY + 11);
-                } else if (ac.emergency) {
-                    ctx.fillStyle = '#ef4444';
-                    ctx.font = 'bold 8px "Space Mono", monospace';
-                    ctx.fillText('EMG', lblX + 50, lblY + 11);
-                }
-
-                // Line 2: Flight Level / Alt & Ground Speed
-                const fl = ac.altitude >= 10000
-                    ? `FL${Math.round(ac.altitude / 100).toString().padStart(3, '0')}`
-                    : `${Math.round(ac.altitude / 100).toString().padStart(3, '0')} `;
-                ctx.fillStyle = '#cbd5e1';
+                ctx.fillStyle = '#94a3b8';
                 ctx.font = '9px "Space Mono", monospace';
-                ctx.fillText(`${fl} ${Math.floor(ac.speed).toString().padStart(3, '0')}k`, lblX + 4, lblY + 22);
+                ctx.fillText(`${ac.type.charAt(0)}/${ac.wakeCategory || 'M'}`, lblX + 60, lblY + 12);
 
-                // Line 3 (Expanded on Select/Hover only): Squawk & Fuel
-                if (expanded) {
-                    ctx.fillStyle = '#94a3b8';
-                    ctx.fillText(`[${ac.squawk}]`, lblX + 4, lblY + 34);
-                    ctx.fillStyle = ac.fuel < 100 ? '#ef4444' : '#64748b';
-                    ctx.fillText(`F${Math.floor(ac.fuel)}s`, lblX + 50, lblY + 34);
-                }
+                // Line 2: Altitude & Speed
+                const altText = ac.altitude >= 10000
+                    ? `FL${Math.round(ac.altitude / 100).toString().padStart(3, '0')}`
+                    : `${Math.round(ac.altitude).toString().padStart(4, '0')}ft`;
+                ctx.fillStyle = '#e2e8f0';
+                ctx.fillText(altText, lblX + 5, lblY + 24);
+                ctx.fillText(`${Math.floor(ac.speed).toString().padStart(3, '0')}kt`, lblX + 54, lblY + 24);
+
+                // Line 3: Squawk & Fuel
+                ctx.fillStyle = '#94a3b8';
+                ctx.fillText(`[${ac.squawk}]`, lblX + 5, lblY + 36);
+                ctx.fillStyle = ac.fuel < 100 ? '#ef4444' : '#64748b';
+                ctx.fillText(`F${Math.floor(ac.fuel)}s`, lblX + 54, lblY + 36);
             });
 
             hitBoxesRef.current = nextHitBoxes;

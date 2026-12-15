@@ -428,6 +428,47 @@ const RadarView = ({
                     ctx.stroke();
                 }
 
+                // Active Runway Landing / Takeoff Light Animations
+                const occupantAc = runway.occupiedBy
+                    ? aircraftsRef.current.find(a => a.id === runway.occupiedBy)
+                    : null;
+                if (occupantAc) {
+                    const isLandingOps = occupantAc.state === 'LANDING';
+                    const isTakeoffOps = occupantAc.state === 'TAXI_OUT' || occupantAc.state === 'TAKEOFF';
+                    const activeColor = isLandingOps ? '52, 211, 153' : '56, 189, 248';
+                    const dir = is09 ? 1 : -1;
+
+                    // Sequential centerline lead-in / rollout strobes down the runway
+                    const activeIdx = Math.floor((time / 110) % 7);
+                    for (let i = 0; i < 7; i++) {
+                        const lx = (-10.5 + i * 3.5) * dir * scale;
+                        const lit = i === activeIdx || i === (activeIdx + 6) % 7;
+                        ctx.fillStyle = `rgba(${activeColor}, ${lit ? 0.95 : 0.25})`;
+                        ctx.beginPath();
+                        ctx.arc(lx, centerRy, lit ? 1.8 : 1.1, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+
+                    // Running approach rabbit strobes along ILS corridor during LANDING
+                    if (isLandingOps) {
+                        const rabbitIdx = Math.floor((time / 95) % 6);
+                        for (let r = 0; r < 6; r++) {
+                            const rx = (is09 ? -44 + r * 5.5 : 44 - r * 5.5) * scale;
+                            const isLit = r === rabbitIdx;
+                            ctx.fillStyle = `rgba(52, 211, 153, ${isLit ? 0.95 : 0.2})`;
+                            ctx.beginPath();
+                            ctx.arc(rx, centerRy, isLit ? 2.1 : 1.1, 0, Math.PI * 2);
+                            ctx.fill();
+                        }
+                    } else if (isTakeoffOps && occupantAc.state === 'TAKEOFF') {
+                        // Subtle takeoff clearance threshold pulse
+                        const pulseAlpha = 0.4 + 0.4 * Math.sin(time / 100);
+                        ctx.strokeStyle = `rgba(56, 189, 248, ${pulseAlpha})`;
+                        ctx.lineWidth = 1.5;
+                        ctx.strokeRect(-12 * scale, ry, 24 * scale, halfH * 2);
+                    }
+                }
+
                 // Threshold labels
                 ctx.fillStyle = runway.status === 'MAINTENANCE' ? '#fbbf24' : runway.status === 'OCCUPIED' ? '#fca5a5' : '#94a3b8';
                 ctx.font = 'bold 9px "Space Mono", monospace';
@@ -489,12 +530,12 @@ const RadarView = ({
                 const mx = (x1 + x2) / 2;
                 const my = (y1 + y2) / 2;
                 const label = `${c.type} ${(c.dist / 2).toFixed(1)}nm`;
-                ctx.fillStyle = isRA ? 'rgba(127, 29, 29, 0.9)' : 'rgba(113, 63, 18, 0.9)';
-                ctx.fillRect(mx - 25, my - 7, 50, 14);
+                ctx.fillStyle = isRA ? 'rgba(127, 29, 29, 0.78)' : 'rgba(113, 63, 18, 0.78)';
+                ctx.fillRect(mx - 24, my - 18, 48, 12);
                 ctx.fillStyle = isRA ? '#fecaca' : '#fef08a';
                 ctx.font = 'bold 8px "Space Mono", monospace';
                 ctx.textAlign = 'center';
-                ctx.fillText(label, mx, my + 2.5);
+                ctx.fillText(label, mx, my - 9);
                 ctx.restore();
             });
 
@@ -592,12 +633,48 @@ const RadarView = ({
                     ctx.restore();
                 }
 
-                // Touchdown rollout ripple animation
+                // Taxi nose light beam for ground movement
+                if (ac.state === 'TAXI_OUT' || (ac.state === 'TAXIING' && ac.status !== 'ROLLOUT')) {
+                    ctx.save();
+                    ctx.translate(x, y);
+                    ctx.rotate(ac.heading * (Math.PI / 180));
+                    const taxiGrad = ctx.createLinearGradient(0, -4, 0, -18);
+                    taxiGrad.addColorStop(0, 'rgba(251, 191, 36, 0.55)');
+                    taxiGrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+                    ctx.fillStyle = taxiGrad;
+                    ctx.beginPath();
+                    ctx.moveTo(0, -4);
+                    ctx.lineTo(-4.5, -18);
+                    ctx.lineTo(4.5, -18);
+                    ctx.closePath();
+                    ctx.fill();
+                    ctx.restore();
+                }
+
+                // Takeoff roll afterburner / thrust trail & climb glow
+                if (ac.state === 'TAKEOFF') {
+                    ctx.save();
+                    ctx.translate(x, y);
+                    ctx.rotate(ac.heading * (Math.PI / 180));
+                    const thrustLen = 10 + Math.min(18, (ac.speed / 250) * 18);
+                    const thrustGrad = ctx.createLinearGradient(0, 5, 0, 5 + thrustLen);
+                    thrustGrad.addColorStop(0, 'rgba(56, 189, 248, 0.8)');
+                    thrustGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+                    ctx.strokeStyle = thrustGrad;
+                    ctx.lineWidth = 2.4;
+                    ctx.beginPath();
+                    ctx.moveTo(0, 6);
+                    ctx.lineTo(0, 6 + thrustLen);
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                // Touchdown rollout ripple & reverse-thrust braking wake
                 if (ac.status === 'ROLLOUT') {
                     const pulseR = 6 + ((time / 35) % 10);
                     ctx.save();
-                    ctx.strokeStyle = 'rgba(52, 211, 153, 0.45)';
-                    ctx.lineWidth = 1;
+                    ctx.strokeStyle = 'rgba(52, 211, 153, 0.5)';
+                    ctx.lineWidth = 1.1;
                     ctx.beginPath();
                     ctx.arc(x, y, pulseR, 0, Math.PI * 2);
                     ctx.stroke();
@@ -641,8 +718,8 @@ const RadarView = ({
 
                 nextHitBoxes.push({ id: ac.id, x, y, lblX: x, lblY: y, boxW: 0, boxH: 0 });
 
-                // Show stationary data tag ONLY when hovered or selected (zero jumping, zero clutter)
-                if (isHovered || isSelected) {
+                // Show stationary plane name & telemetry strictly ONLY when hovering the crosshair on the plane
+                if (isHovered) {
                     labelItems.push({ ac, x, y, color, isSelected });
                 }
             });
@@ -730,13 +807,13 @@ const RadarView = ({
                 }
             }
 
-            // Cursor state
+            // Cursor state: always crosshair on radar scope unless clicking an aircraft
             if (vectorModeRef.current && curSelectedId) {
                 canvas.style.cursor = 'crosshair';
             } else if (hoveredId) {
                 canvas.style.cursor = 'pointer';
             } else {
-                canvas.style.cursor = 'default';
+                canvas.style.cursor = 'crosshair';
             }
 
             animationId = requestAnimationFrame(render);

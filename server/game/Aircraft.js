@@ -47,6 +47,8 @@ class Aircraft {
         if (this.gameServer && typeof this.gameServer.allocateGateX === 'function') {
             this.gateX = this.gameServer.allocateGateX();
         }
+        // Staggered wide outer holding radius (28–36nm) so planes don't pile up over runways
+        this.holdRadius = 56 + Math.floor(Math.random() * 4) * 5;
 
         this.initializePosition();
     }
@@ -69,8 +71,11 @@ class Aircraft {
             this.altitude = 18000 + Math.floor(Math.random() * 7) * 2000;
             this.speed = 240 + Math.floor(Math.random() * 4) * 10; // 240-270 knots
 
-            // Point towards airport center (0,0) in aviation compass heading (0=N, 90=E, 180=S, 270=W)
-            this.heading = Aircraft.vectorToHeading(-this.x, -this.y);
+            // Stagger entry heading (±18-28 deg off center) so arrivals don't converge into a tight center crosshair
+            const centerHeading = Aircraft.vectorToHeading(-this.x, -this.y);
+            const side = Math.random() < 0.5 ? -1 : 1;
+            const offset = side * (18 + Math.random() * 10);
+            this.heading = Aircraft.normalizeHeading(centerHeading + offset);
         } else {
             // Parked neatly at central Terminal Gate Apron (y = 3, between 09L at y=-5 and 27R at y=11)
             this.x = this.gateX;
@@ -212,20 +217,21 @@ class Aircraft {
             this.x += Math.cos(rad) * moveSpeed * dt;
             this.y += Math.sin(rad) * moveSpeed * dt;
 
-            // Logic for Arrival smooth roaming & holding pattern if unassigned
+            // Logic for Arrival smooth roaming & wide outer holding pattern if unassigned
             if (this.type === 'ARRIVAL' && this.state === 'AIRBORNE' && !this.targetRunway) {
                 const dist = Math.sqrt(this.x * this.x + this.y * this.y);
+                const holdR = this.holdRadius || 60;
                 if (this.targetHeading === null) {
-                    if (dist < 26) {
-                        // Enter a smooth clockwise circular holding orbit around radius ~24
+                    if (dist < holdR) {
+                        // Wide outer sector orbit (~30nm) keeping the airport approach corridor & runways completely clear
                         const radialFromCenter = Aircraft.vectorToHeading(this.x, this.y);
-                        const orbitHeading = Aircraft.normalizeHeading(radialFromCenter + 90 + (24 - dist) * 2);
-                        this.heading = Aircraft.turnToward(this.heading, orbitHeading, 24, dt);
+                        const orbitHeading = Aircraft.normalizeHeading(radialFromCenter + 90 + (holdR - dist) * 1.5);
+                        this.heading = Aircraft.turnToward(this.heading, orbitHeading, 16, dt);
                         this.status = 'HOLDING';
                     } else if (dist > 88 && dist < 115) {
-                        // Gently steer back toward the terminal sector so unassigned flights stay playable
+                        // Gently steer back toward the outer holding sector
                         const inward = Aircraft.vectorToHeading(-this.x, -this.y);
-                        this.heading = Aircraft.turnToward(this.heading, inward, 18, dt);
+                        this.heading = Aircraft.turnToward(this.heading, inward, 16, dt);
                     }
                 }
             }
@@ -297,7 +303,7 @@ class Aircraft {
                 // Touchdown logic
                 if ((distToRunway < 2 || passedThreshold) && this.altitude <= 60) {
                     this.altitude = 0;
-                    this.speed = Math.min(this.speed, 115); // Realistic touchdown rollout speed
+                    this.speed = 135; // Realistic touchdown rollout speed along the runway
                     this.heading = this.runwayHeading;
                     this.landingPhase = null;
                     this.status = 'ROLLOUT';
@@ -307,7 +313,7 @@ class Aircraft {
                 }
             }
 
-            // Taxi In Logic (Arrivals: smooth runway rollout then turn onto taxiway to gate)
+            // Taxi In Logic (Arrivals: visible runway rollout down the centerline, then taxi to gate)
             if (this.state === 'TAXIING') {
                 // Safety net: force finish after ~12 seconds on the ground
                 if (this.stateTime > 12) {
@@ -316,9 +322,9 @@ class Aircraft {
                     return;
                 }
 
-                // First decelerate down the runway before turning onto taxiway
-                if (this.speed > 45) {
-                    this.speed = Math.max(45, this.speed - 55 * dt);
+                // Decelerate along runway centerline before turning off onto taxiway
+                if (this.speed > 42) {
+                    this.speed = Math.max(42, this.speed - 24 * dt);
                     this.status = 'ROLLOUT';
                 } else {
                     this.status = 'TAXIING TO GATE';
@@ -334,14 +340,14 @@ class Aircraft {
                         this.speed = 0;
                         this.status = 'AT GATE';
                     } else {
-                        if (this.speed > 20) this.speed = Math.max(20, this.speed - 18 * dt);
+                        if (this.speed > 36) this.speed = Math.max(36, this.speed - 12 * dt);
                         const bearing = Aircraft.vectorToHeading(dx, dy);
-                        this.heading = Aircraft.turnToward(this.heading, bearing, 85, dt);
+                        this.heading = Aircraft.turnToward(this.heading, bearing, 95, dt);
                     }
                 }
             }
 
-            // Taxi Out Logic (Departures)
+            // Taxi Out Logic (Departures: crisp taxi along taxiway to runway threshold)
             if (this.state === 'TAXI_OUT') {
                 this.status = 'TAXIING TO RWY';
                 const dx = this.targetX - this.x;
@@ -354,21 +360,21 @@ class Aircraft {
                     this.setState('TAKEOFF');
                     this.status = 'TAKEOFF ROLL';
                     this.heading = this.runwayHeading;
-                    this.speed = 35;
+                    this.speed = 45;
                 } else {
                     const bearing = Aircraft.vectorToHeading(dx, dy);
-                    this.heading = Aircraft.turnToward(this.heading, bearing, 90, dt);
+                    this.heading = Aircraft.turnToward(this.heading, bearing, 110, dt);
                 }
             }
 
             // Takeoff Logic
             if (this.state === 'TAKEOFF') {
-                // Accelerate smoothly down the runway
-                if (this.speed < 250) this.speed = Math.min(250, this.speed + 28 * dt);
+                // Accelerate smoothly down the runway asphalt
+                if (this.speed < 250) this.speed = Math.min(250, this.speed + 30 * dt);
 
-                // Smooth rotation & accelerating climb past Vr (135 kts)
-                if (this.speed > 135) {
-                    const climbRate = 450 + Math.min(450, (this.speed - 135) * 4);
+                // Smooth rotation & accelerating climb past Vr (150 kts, roughly halfway down the runway)
+                if (this.speed > 150) {
+                    const climbRate = 480 + Math.min(480, (this.speed - 150) * 5);
                     this.altitude += climbRate * dt;
                     this.status = 'CLIMBING';
                 }
@@ -463,7 +469,7 @@ class Aircraft {
             this.runwayHeading = 270;
         }
 
-        this.speed = 20; // Taxi speed
+        this.speed = 45; // Brisk taxi speed so departure roll starts promptly
         return true;
     }
 

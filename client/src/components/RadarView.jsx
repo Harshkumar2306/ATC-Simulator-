@@ -9,6 +9,29 @@ const vectorToHeading = (dx, dy) => {
 
 const headingToRadians = (h) => (h - 90) * (Math.PI / 180);
 
+const LABEL_ANGLES = [
+    -Math.PI / 4,      // NE (default)
+    Math.PI / 4,       // SE
+    -3 * Math.PI / 4,  // NW
+    3 * Math.PI / 4,   // SW
+    -Math.PI / 2,      // N
+    Math.PI / 2,       // S
+    0,                 // E
+    Math.PI            // W
+];
+const LABEL_RINGS = [20, 42, 68, 96];
+
+const rectsOverlapArea = (a, b, pad = 4) => {
+    const ox = Math.max(0, Math.min(a.x + a.w + pad, b.x + b.w + pad) - Math.max(a.x - pad, b.x - pad));
+    const oy = Math.max(0, Math.min(a.y + a.h + pad, b.y + b.h + pad) - Math.max(a.y - pad, b.y - pad));
+    return ox * oy;
+};
+
+const closestPointOnRect = (px, py, rx, ry, rw, rh) => ({
+    x: Math.max(rx, Math.min(px, rx + rw)),
+    y: Math.max(ry, Math.min(py, ry + rh))
+});
+
 const RadarView = ({
     aircrafts = [],
     runways = [],
@@ -48,6 +71,7 @@ const RadarView = ({
     const hoveredIdRef = useRef(null);
     const sweepAngleRef = useRef(0);
     const hitBoxesRef = useRef([]);
+    const labelStateRef = useRef(new Map());
     const viewportRef = useRef({ width: 800, height: 800, centerX: 400, centerY: 400, scale: 3.3 });
 
     // Keep mutable refs synced with React props without re-binding canvas loop
@@ -367,10 +391,13 @@ const RadarView = ({
                 ctx.restore();
             });
 
-            // Maintain history for breadcrumbs
+            // Maintain history & label positions for active aircraft
             const currentIds = new Set(aircraftsRef.current.map(a => a.id));
             for (const id of historyMap.current.keys()) {
                 if (!currentIds.has(id)) historyMap.current.delete(id);
+            }
+            for (const id of labelStateRef.current.keys()) {
+                if (!currentIds.has(id)) labelStateRef.current.delete(id);
             }
 
             // Client-side Extrapolation (skip when paused)
@@ -424,17 +451,17 @@ const RadarView = ({
                 ctx.restore();
             });
 
-            // Hover & Selection Hit-testing pass
-            const nextHitBoxes = [];
-            let hoveredId = null;
+            // Pass 1: Draw Flight Paths, Trails, Reticles & Blips (so no blip is ever buried under a label)
+            const prevHoverId = hoveredIdRef.current;
+            const renderItems = [];
 
-            // Draw Aircraft
             aircraftsRef.current.forEach(ac => {
                 if (ac.state === 'FINISHED') return;
 
                 const x = centerX + ac.x * scale;
                 const y = centerY + ac.y * scale;
                 const isSelected = ac.id === curSelectedId;
+                const isHovered = prevHoverId === ac.id || (mouse && Math.hypot(mouse.x - x, mouse.y - y) < 16);
 
                 // Update breadcrumb history (record every 850ms while unpaused)
                 if (!historyMap.current.has(ac.id)) historyMap.current.set(ac.id, []);
@@ -508,9 +535,6 @@ const RadarView = ({
                 ctx.restore();
 
                 // Interactive Reticle for Selected or Hovered Aircraft
-                const isHovered = mouse && Math.hypot(mouse.x - x, mouse.y - y) < 16;
-                if (isHovered) hoveredId = ac.id;
-
                 if (isSelected || isHovered) {
                     ctx.save();
                     ctx.translate(x, y);
@@ -552,51 +576,147 @@ const RadarView = ({
                 ctx.globalAlpha = 1.0;
                 ctx.restore();
 
-                // Data Block & Leader Line
-                const lblX = x + 15;
-                const lblY = y - 26;
-                const boxW = 88;
-                const boxH = 42;
+                renderItems.push({ ac, x, y, color, isSelected, isHovered });
+            });
 
-                if (mouse && mouse.x >= lblX && mouse.x <= lblX + boxW && mouse.y >= lblY && mouse.y <= lblY + boxH) {
+            // Pass 2: Anti-Overlap Data Block Solver (keeps labels from blocking each other & runways)
+            const prioritySort = [...renderItems].sort((a, b) => {
+                if (a.isSelected !== b.isSelected) return a.isSelected ? -1 : 1;
+                if (a.isHovered !== b.isHovered) return a.isHovered ? -1 : 1;
+                if (a.ac.emergency !== b.ac.emergency) return a.ac.emergency ? -1 : 1;
+                return (b.ac.altitude || 0) - (a.ac.altitude || 0);
+            });
+
+            const runwayExclusion = {
+                x: centerX - 18 * scale,
+                y: centerY - 6 * scale,
+                w: 36 * scale,
+                h: 18 * scale
+            };
+            const placedBoxes = [];
+
+            prioritySort.forEach(item => {
+                const { ac, x, y, isSelected, isHovered } = item;
+                const isCompact = ac.state === 'PARKED' && !isSelected && !isHovered;
+                const boxW = isCompact ? 56 : 88;
+                const boxH = isCompact ? 17 : 42;
+
+                const prevState = labelStateRef.current.get(ac.id);
+                let bestCandidate = null;
+                let bestScore = Infinity;
+
+                for (let rIdx = 0; rIdx < LABEL_RINGS.length; rIdx++) {
+                    const dist = LABEL_RINGS[rIdx];
+                    for (let aIdx = 0; aIdx < LABEL_ANGLES.length; aIdx++) {
+                        const ang = LABEL_ANGLES[aIdx];
+                        const cx = x + Math.cos(ang) * (dist + boxW * 0.42);
+                        const cy = y + Math.sin(ang) * (dist + boxH * 0.42);
+                        const bx = Math.max(10, Math.min(width - boxW - 10, cx - boxW / 2));
+                        const by = Math.max(48, Math.min(height - boxH - 54, cy - boxH / 2));
+                        const candidateRect = { x: bx, y: by, w: boxW, h: boxH };
+
+                        let score = dist * 2.2 + aIdx * 3;
+                        const slotKey = `${rIdx}:${aIdx}`;
+                        if (prevState && prevState.slotKey === slotKey) {
+                            score -= 55; // Hysteresis prevents flicker
+                        }
+
+                        // Heavy penalty for overlapping already-placed data blocks
+                        for (let p = 0; p < placedBoxes.length; p++) {
+                            const area = rectsOverlapArea(candidateRect, placedBoxes[p], 5);
+                            if (area > 0) score += 12000 + area * 12;
+                        }
+
+                        // Penalty for covering runways & 09L/27R threshold labels
+                        const rwyOverlap = rectsOverlapArea(candidateRect, runwayExclusion, 3);
+                        if (rwyOverlap > 0) score += 4500 + rwyOverlap * 4;
+
+                        // Penalty for covering any aircraft blip
+                        for (let k = 0; k < renderItems.length; k++) {
+                            const bp = renderItems[k];
+                            const nearest = closestPointOnRect(bp.x, bp.y, bx, by, boxW, boxH);
+                            const dBlip = Math.hypot(bp.x - nearest.x, bp.y - nearest.y);
+                            if (dBlip < 10) score += 3200;
+                        }
+
+                        if (score < bestScore) {
+                            bestScore = score;
+                            bestCandidate = { bx, by, slotKey };
+                        }
+                    }
+                }
+
+                // Smoothly lerp label position to target slot
+                let lblX = bestCandidate.bx;
+                let lblY = bestCandidate.by;
+                if (prevState && !isPaused) {
+                    lblX = prevState.x + (bestCandidate.bx - prevState.x) * 0.25;
+                    lblY = prevState.y + (bestCandidate.by - prevState.y) * 0.25;
+                }
+                labelStateRef.current.set(ac.id, { x: lblX, y: lblY, slotKey: bestCandidate.slotKey });
+                placedBoxes.push({ x: lblX, y: lblY, w: boxW, h: boxH });
+
+                item.lblX = lblX;
+                item.lblY = lblY;
+                item.boxW = boxW;
+                item.boxH = boxH;
+                item.isCompact = isCompact;
+            });
+
+            // Pass 3: Render Leader Lines & Data Blocks (draw selected/hovered last so they float on top)
+            const drawOrder = [...prioritySort].reverse();
+            const nextHitBoxes = [];
+            let hoveredId = null;
+
+            drawOrder.forEach(item => {
+                const { ac, x, y, color, isSelected, isHovered, lblX, lblY, boxW, boxH, isCompact } = item;
+
+                if (mouse && (Math.hypot(mouse.x - x, mouse.y - y) < 16 || (mouse.x >= lblX && mouse.x <= lblX + boxW && mouse.y >= lblY && mouse.y <= lblY + boxH))) {
                     hoveredId = ac.id;
                 }
 
                 nextHitBoxes.push({ id: ac.id, x, y, lblX, lblY, boxW, boxH });
 
+                // Leader line attaches cleanly to closest perimeter point of the data block
+                const attach = closestPointOnRect(x, y, lblX, lblY, boxW, boxH);
                 ctx.beginPath();
                 ctx.moveTo(x, y);
-                ctx.lineTo(x + 10, y - 10);
-                ctx.lineTo(lblX, y - 10);
+                ctx.lineTo(attach.x, attach.y);
                 ctx.strokeStyle = isSelected ? '#38bdf8' : color;
-                ctx.lineWidth = 1.0;
-                ctx.globalAlpha = isSelected ? 0.95 : 0.6;
+                ctx.lineWidth = isSelected ? 1.2 : 1.0;
+                ctx.globalAlpha = isSelected ? 0.95 : isCompact ? 0.45 : 0.65;
                 ctx.stroke();
                 ctx.globalAlpha = 1.0;
 
-                ctx.fillStyle = isSelected ? 'rgba(12, 34, 58, 0.92)' : 'rgba(15, 23, 42, 0.86)';
+                ctx.fillStyle = isSelected ? 'rgba(12, 34, 58, 0.94)' : isCompact ? 'rgba(15, 23, 42, 0.72)' : 'rgba(15, 23, 42, 0.84)';
                 ctx.fillRect(lblX, lblY, boxW, boxH);
-                ctx.strokeStyle = isSelected ? '#38bdf8' : ac.emergency ? 'rgba(239, 68, 68, 0.7)' : 'rgba(51, 65, 85, 0.6)';
+                ctx.strokeStyle = isSelected ? '#38bdf8' : ac.emergency ? 'rgba(239, 68, 68, 0.8)' : isHovered ? 'rgba(148, 163, 184, 0.8)' : 'rgba(51, 65, 85, 0.65)';
                 ctx.lineWidth = isSelected ? 1.5 : 1;
                 ctx.strokeRect(lblX, lblY, boxW, boxH);
 
-                ctx.fillStyle = color;
-                ctx.font = 'bold 10px "Space Mono", monospace';
-                ctx.fillText(ac.callsign, lblX + 4, lblY + 12);
+                if (isCompact) {
+                    ctx.fillStyle = color;
+                    ctx.font = 'bold 10px "Space Mono", monospace';
+                    ctx.fillText(ac.callsign, lblX + 5, lblY + 12);
+                } else {
+                    ctx.fillStyle = color;
+                    ctx.font = 'bold 10px "Space Mono", monospace';
+                    ctx.fillText(ac.callsign, lblX + 4, lblY + 12);
 
-                ctx.fillStyle = '#94a3b8';
-                ctx.font = '9px "Space Mono", monospace';
-                ctx.fillText(`${ac.type.charAt(0)}/${ac.wakeCategory || 'M'}`, lblX + 56, lblY + 12);
+                    ctx.fillStyle = '#94a3b8';
+                    ctx.font = '9px "Space Mono", monospace';
+                    ctx.fillText(`${ac.type.charAt(0)}/${ac.wakeCategory || 'M'}`, lblX + 56, lblY + 12);
 
-                ctx.fillStyle = '#cbd5e1';
-                ctx.fillText(`${Math.floor(ac.altitude).toString().padStart(5, '0')}`, lblX + 4, lblY + 24);
-                ctx.fillStyle = '#94a3b8';
-                ctx.fillText(`[${ac.squawk}]`, lblX + 48, lblY + 24);
+                    ctx.fillStyle = '#cbd5e1';
+                    ctx.fillText(`${Math.floor(ac.altitude).toString().padStart(5, '0')}`, lblX + 4, lblY + 24);
+                    ctx.fillStyle = '#94a3b8';
+                    ctx.fillText(`[${ac.squawk}]`, lblX + 48, lblY + 24);
 
-                ctx.fillStyle = '#cbd5e1';
-                ctx.fillText(`${Math.floor(ac.speed).toString().padStart(3, '0')}kt`, lblX + 4, lblY + 36);
-                ctx.fillStyle = ac.fuel < 100 ? '#ef4444' : '#64748b';
-                ctx.fillText(`F${Math.floor(ac.fuel)}`, lblX + 52, lblY + 36);
+                    ctx.fillStyle = '#cbd5e1';
+                    ctx.fillText(`${Math.floor(ac.speed).toString().padStart(3, '0')}kt`, lblX + 4, lblY + 36);
+                    ctx.fillStyle = ac.fuel < 100 ? '#ef4444' : '#64748b';
+                    ctx.fillText(`F${Math.floor(ac.fuel)}`, lblX + 52, lblY + 36);
+                }
             });
 
             hitBoxesRef.current = nextHitBoxes;
@@ -702,8 +822,8 @@ const RadarView = ({
         const pos = getCanvasCoords(e);
         if (!pos) return;
 
-        // Hit-test aircraft blips & data blocks first
-        const hit = hitBoxesRef.current.find(b => {
+        // Hit-test topmost aircraft blips & data blocks first
+        const hit = [...hitBoxesRef.current].reverse().find(b => {
             const nearBlip = Math.hypot(pos.x - b.x, pos.y - b.y) <= 15;
             const inBox = pos.x >= b.lblX && pos.x <= b.lblX + b.boxW && pos.y >= b.lblY && pos.y <= b.lblY + b.boxH;
             return nearBlip || inBox;

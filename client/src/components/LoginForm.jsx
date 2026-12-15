@@ -1,15 +1,24 @@
 import React, { useState, useEffect } from 'react';
-import { PlaneTakeoff, ShieldAlert, Activity, CloudLightning, AlertCircle } from 'lucide-react';
+import { PlaneTakeoff, ShieldAlert, Activity, CloudLightning, AlertCircle, Monitor, Radio } from 'lucide-react';
 
 const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
     const [serverOnline, setServerOnline] = useState(null);
+    const [activeFlights, setActiveFlights] = useState(null);
 
     useEffect(() => {
         const controller = new AbortController();
         fetch((import.meta.env.VITE_API_URL || '') + '/health', { signal: controller.signal })
-            .then(res => setServerOnline(res.ok))
+            .then(async (res) => {
+                setServerOnline(res.ok);
+                if (res.ok) {
+                    const data = await res.json().catch(() => null);
+                    if (data && typeof data.activeAircrafts === 'number') {
+                        setActiveFlights(data.activeAircrafts);
+                    }
+                }
+            })
             .catch(() => setServerOnline(false));
         return () => controller.abort();
     }, []);
@@ -40,85 +49,111 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
     };
 
     return (
-        <div className="min-h-screen bg-slate-950 radar-grid-bg flex flex-col md:flex-row items-center justify-center p-6 lg:p-16 relative overflow-hidden font-sans gap-8 lg:gap-16">
-            {/* Background decorative glows & subtle radar rings */}
-            <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-emerald-900/15 rounded-full blur-3xl pointer-events-none" />
-            <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-blue-900/15 rounded-full blur-3xl pointer-events-none" />
-            <div className="absolute -right-40 -top-40 w-[600px] h-[600px] border border-emerald-500/10 rounded-full pointer-events-none" />
-            <div className="absolute -right-24 -top-24 w-[420px] h-[420px] border border-emerald-500/10 rounded-full pointer-events-none" />
+        <div className="min-h-screen bg-[#060b14] radar-grid-bg flex flex-col md:flex-row items-center justify-center p-6 lg:p-16 relative overflow-hidden font-sans gap-10 lg:gap-20">
+            {/* Ambient radial glows & subtle radar scope rings */}
+            <div className="absolute top-1/4 left-1/5 w-[440px] h-[440px] bg-emerald-900/12 rounded-full blur-3xl pointer-events-none" />
+            <div className="absolute bottom-1/4 right-1/5 w-[440px] h-[440px] bg-cyan-900/10 rounded-full blur-3xl pointer-events-none" />
 
-            {/* LEFT SECTION: Information & Features */}
+            {/* Subtle concentric tactical rings behind right console */}
+            <div className="absolute right-[-140px] top-1/2 -translate-y-1/2 w-[720px] h-[720px] rounded-full border border-emerald-500/[0.06] pointer-events-none hidden md:block" />
+            <div className="absolute right-[-30px] top-1/2 -translate-y-1/2 w-[500px] h-[500px] rounded-full border border-dashed border-emerald-500/[0.08] pointer-events-none hidden md:block" />
+            <div className="absolute right-[80px] top-1/2 -translate-y-1/2 w-[280px] h-[280px] rounded-full border border-emerald-500/[0.08] pointer-events-none hidden md:block" />
+
+            {/* LEFT SECTION: Brand, Telemetry Status & Capabilities */}
             <div className="z-10 w-full md:w-1/2 flex flex-col items-start text-left space-y-6 max-w-xl animate-fade-slide">
                 {/* Hero Title & Logo */}
-                <div className="flex items-center gap-4 mb-1">
+                <div className="flex items-center gap-4">
                     <div className="relative group shrink-0">
-                        <div className="absolute inset-0 bg-emerald-500 blur-lg opacity-25 group-hover:opacity-45 transition-opacity duration-500 rounded-full"></div>
-                        <div className="w-16 h-16 bg-slate-900 border border-slate-700 rounded-2xl flex items-center justify-center relative z-10 shadow-2xl overflow-hidden">
+                        <div className="absolute inset-0 bg-emerald-500 blur-xl opacity-20 group-hover:opacity-40 transition-opacity duration-500 rounded-2xl"></div>
+                        <div className="w-16 h-16 bg-slate-900/90 border border-slate-700/80 rounded-2xl flex items-center justify-center relative z-10 shadow-2xl overflow-hidden">
                             <img src="/logo.png" alt="ATC Logo" className="w-full h-full object-cover" />
                         </div>
                     </div>
 
                     <div>
-                        <h1 className="text-4xl lg:text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-cyan-400 tracking-tight leading-tight">
+                        <h1 className="text-4xl lg:text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400 tracking-tight leading-none">
                             ATC COMMAND
                         </h1>
-                        <div className="flex items-center gap-2 mt-1">
-                            <span className={`w-2 h-2 rounded-full ${
-                                serverOnline === true ? 'bg-emerald-500 animate-pulse' : serverOnline === false ? 'bg-red-500' : 'bg-amber-400 animate-pulse'
-                            }`} />
-                            <span className="text-[11px] font-mono uppercase tracking-widest text-slate-400">
-                                {serverOnline === true ? 'Simulation Engine Online' : serverOnline === false ? 'Simulation Engine Offline' : 'Probing Engine...'}
+                        <div className="flex flex-wrap items-center gap-2.5 mt-2">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-900/90 border border-slate-800 text-[10px] font-mono uppercase tracking-widest text-slate-300">
+                                <span className={`w-1.5 h-1.5 rounded-full ${
+                                    serverOnline === true ? 'bg-emerald-500 animate-pulse' : serverOnline === false ? 'bg-red-500' : 'bg-amber-400 animate-pulse'
+                                }`} />
+                                {serverOnline === true ? 'Engine Online' : serverOnline === false ? 'Engine Offline' : 'Connecting...'}
                             </span>
+                            {serverOnline === true && activeFlights !== null && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-widest text-emerald-400/80">
+                                    <Radio className="w-3 h-3" />
+                                    {activeFlights} Active Traffic
+                                </span>
+                            )}
                         </div>
                     </div>
                 </div>
 
                 {/* Hero Description */}
-                <p className="text-slate-400 text-base lg:text-lg leading-relaxed font-light">
-                    Step into the high-stakes environment of a modern Air Traffic Control tower.
-                    Manage real-time airspace physics, click-to-vector radar headings, coordinate ILS landings, and resolve TCAS conflicts.
+                <p className="text-slate-400 text-sm lg:text-base leading-relaxed font-normal max-w-lg">
+                    Step into a real-time Terminal Radar Approach Control center. Manage airspace separation, vector inbound arrivals onto ILS glidescopes, clear departures, and resolve TCAS advisories.
                 </p>
 
-                {/* Vertical Feature List */}
-                <div className="grid grid-cols-1 gap-4 w-full mt-2">
-                    <div className="flex items-start gap-4">
-                        <div className="bg-emerald-900/30 w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border border-emerald-500/30 shadow-sm">
-                            <Activity className="w-5 h-5 text-emerald-400" />
+                {/* Feature Cards */}
+                <div className="grid grid-cols-1 gap-3 w-full">
+                    <div className="flex items-start gap-3.5 bg-slate-900/45 border border-slate-800/80 hover:border-emerald-500/30 rounded-xl p-3.5 backdrop-blur-sm transition-colors">
+                        <div className="bg-emerald-950/70 w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border border-emerald-500/30">
+                            <Activity className="w-4 h-4 text-emerald-400" />
                         </div>
-                        <div className="pt-0.5">
-                            <h3 className="text-slate-200 text-sm font-bold mb-0.5">60 FPS Interactive Radar Scope</h3>
-                            <p className="text-slate-500 text-xs leading-relaxed">Server-authoritative 20 Hz physics smoothly extrapolated at 60 FPS with click-to-vector headings and phosphor trails.</p>
-                        </div>
-                    </div>
-
-                    <div className="flex items-start gap-4">
-                        <div className="bg-red-900/30 w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border border-red-500/30 shadow-sm">
-                            <ShieldAlert className="w-5 h-5 text-red-400" />
-                        </div>
-                        <div className="pt-0.5">
-                            <h3 className="text-slate-200 text-sm font-bold mb-0.5">TCAS II Collision & Runway Mutex</h3>
-                            <p className="text-slate-500 text-xs leading-relaxed">3D spatial separation alerts (TA/RA) paired with strict runway occupancy locks and synthesized audio warnings.</p>
+                        <div>
+                            <h3 className="text-slate-200 text-sm font-bold leading-snug">60 FPS Interactive Radar Scope</h3>
+                            <p className="text-slate-500 text-xs leading-relaxed mt-0.5">
+                                20 Hz server physics extrapolated smoothly at 60 FPS with hover-to-inspect telemetry and click-to-vector headings.
+                            </p>
                         </div>
                     </div>
 
-                    <div className="flex items-start gap-4">
-                        <div className="bg-amber-900/30 w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border border-amber-500/30 shadow-sm">
-                            <CloudLightning className="w-5 h-5 text-amber-400" />
+                    <div className="flex items-start gap-3.5 bg-slate-900/45 border border-slate-800/80 hover:border-red-500/30 rounded-xl p-3.5 backdrop-blur-sm transition-colors">
+                        <div className="bg-red-950/70 w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border border-red-500/30">
+                            <ShieldAlert className="w-4 h-4 text-red-400" />
                         </div>
-                        <div className="pt-0.5">
-                            <h3 className="text-slate-200 text-sm font-bold mb-0.5">Dynamic Meteorology & Reporting</h3>
-                            <p className="text-slate-500 text-xs leading-relaxed">Live wind drift, convective storm cells, fuel emergencies, and instant PDF/CSV flight log exports.</p>
+                        <div>
+                            <h3 className="text-slate-200 text-sm font-bold leading-snug">TCAS II Collision & Runway Mutex</h3>
+                            <p className="text-slate-500 text-xs leading-relaxed mt-0.5">
+                                3D spatial separation advisories (TA/RA) paired with strict runway occupancy locks and synthesized audio chimes.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="flex items-start gap-3.5 bg-slate-900/45 border border-slate-800/80 hover:border-amber-500/30 rounded-xl p-3.5 backdrop-blur-sm transition-colors">
+                        <div className="bg-amber-950/70 w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border border-amber-500/30">
+                            <CloudLightning className="w-4 h-4 text-amber-400" />
+                        </div>
+                        <div>
+                            <h3 className="text-slate-200 text-sm font-bold leading-snug">Dynamic Meteorology & Reporting</h3>
+                            <p className="text-slate-500 text-xs leading-relaxed mt-0.5">
+                                Live wind drift vectors, convective storm cells, fuel emergency handling, and instant PDF/CSV flight log exports.
+                            </p>
                         </div>
                     </div>
                 </div>
             </div>
 
-            {/* RIGHT SECTION: Action Buttons */}
-            <div className="z-10 w-full md:w-1/2 flex flex-col items-center md:items-end justify-center max-w-sm mt-4 md:mt-0 animate-fade-slide">
-                <div className="w-full bg-slate-900/70 border border-slate-800 p-8 rounded-3xl backdrop-blur-md shadow-2xl flex flex-col gap-5 hover:border-slate-700 transition-colors">
-                    <div className="text-center mb-1">
-                        <h2 className="text-xl font-bold text-slate-100 mb-1 uppercase tracking-wide">Access Terminal</h2>
-                        <p className="text-slate-500 text-xs font-semibold tracking-widest uppercase">Select Operating Mode</p>
+            {/* RIGHT SECTION: Access Terminal Console */}
+            <div className="z-10 w-full md:w-1/2 flex flex-col items-center md:items-end justify-center max-w-[400px] mt-2 md:mt-0 animate-fade-slide">
+                <div className="w-full relative bg-slate-900/75 border border-slate-800/90 p-7 lg:p-8 rounded-2xl backdrop-blur-xl shadow-[0_20px_60px_rgba(0,0,0,0.65)] flex flex-col gap-5 overflow-hidden">
+                    {/* Top hairline glow accent */}
+                    <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-emerald-400/60 to-transparent" />
+
+                    {/* Corner tactical ticks */}
+                    <div className="absolute top-2.5 left-2.5 w-2.5 h-2.5 border-t border-l border-emerald-500/40 rounded-tl-sm" />
+                    <div className="absolute top-2.5 right-2.5 w-2.5 h-2.5 border-t border-r border-emerald-500/40 rounded-tr-sm" />
+                    <div className="absolute bottom-2.5 left-2.5 w-2.5 h-2.5 border-b border-l border-slate-700/70 rounded-bl-sm" />
+                    <div className="absolute bottom-2.5 right-2.5 w-2.5 h-2.5 border-b border-r border-slate-700/70 rounded-br-sm" />
+
+                    <div className="text-center space-y-1">
+                        <div className="inline-block px-2.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-800/50 text-[10px] font-mono text-emerald-400 uppercase tracking-[0.2em] mb-1">
+                            Station TRACON-01
+                        </div>
+                        <h2 className="text-xl font-bold text-slate-100 uppercase tracking-wider">Access Terminal</h2>
+                        <p className="text-slate-500 text-xs font-mono uppercase tracking-widest">Select Operating Mode</p>
                     </div>
 
                     {error && (
@@ -128,27 +163,54 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
                         </div>
                     )}
 
+                    {/* Primary Controller Mode */}
                     <button
                         onClick={handleStart}
                         disabled={loading}
-                        className="w-full px-6 py-4 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-black rounded-xl shadow-[0_0_20px_rgba(16,185,129,0.2)] hover:shadow-[0_0_30px_rgba(16,185,129,0.35)] transition-all uppercase tracking-widest flex items-center justify-center gap-3 transform hover:-translate-y-0.5"
+                        className="group w-full px-5 py-4 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-60 text-white rounded-xl shadow-[0_0_24px_rgba(16,185,129,0.2)] hover:shadow-[0_0_32px_rgba(16,185,129,0.35)] transition-all flex items-center justify-between gap-3 transform hover:-translate-y-0.5"
                     >
-                        {loading ? 'Initializing...' : 'Start Simulation'}
-                        {!loading && <PlaneTakeoff className="w-5 h-5" />}
+                        <div className="text-left">
+                            <div className="text-sm font-black uppercase tracking-wider">
+                                {loading ? 'Initializing...' : 'Start Simulation'}
+                            </div>
+                            <div className="text-[11px] text-emerald-100/80 font-normal mt-0.5">
+                                Air Traffic Controller Console
+                            </div>
+                        </div>
+                        <div className="bg-white/15 p-2 rounded-lg group-hover:bg-white/25 transition-colors">
+                            <PlaneTakeoff className="w-5 h-5" />
+                        </div>
                     </button>
 
-                    <div className="relative flex py-1 items-center">
+                    <div className="relative flex items-center">
                         <div className="flex-grow border-t border-slate-800"></div>
-                        <span className="flex-shrink-0 mx-4 text-slate-600 text-xs font-bold uppercase tracking-widest">Or</span>
+                        <span className="flex-shrink-0 mx-3 text-slate-600 text-[10px] font-mono font-bold uppercase tracking-widest">Or</span>
                         <div className="flex-grow border-t border-slate-800"></div>
                     </div>
 
+                    {/* Guest Passenger FIDS Mode */}
                     <button
                         onClick={onGuestLogin}
-                        className="w-full px-6 py-4 bg-slate-950 hover:bg-slate-800 text-slate-300 text-sm font-bold rounded-xl border border-slate-700 hover:border-slate-500 transition-all uppercase tracking-widest flex items-center justify-center transform hover:-translate-y-0.5"
+                        className="group w-full px-5 py-3.5 bg-slate-950/80 hover:bg-slate-800/80 text-slate-200 rounded-xl border border-slate-800 hover:border-slate-600 transition-all flex items-center justify-between gap-3 transform hover:-translate-y-0.5"
                     >
-                        Spectate as Passenger
+                        <div className="text-left">
+                            <div className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                                Spectate as Passenger
+                            </div>
+                            <div className="text-[11px] text-slate-500 font-normal mt-0.5">
+                                Live Arrivals & Departures Board
+                            </div>
+                        </div>
+                        <div className="bg-slate-900 p-2 rounded-lg border border-slate-800 group-hover:border-slate-600 transition-colors">
+                            <Monitor className="w-4 h-4 text-slate-400 group-hover:text-sky-400 transition-colors" />
+                        </div>
                     </button>
+
+                    {/* Footer status */}
+                    <div className="pt-2 border-t border-slate-800/70 flex items-center justify-between text-[10px] font-mono text-slate-500 uppercase tracking-wider">
+                        <span>RWY 09L / 27R</span>
+                        <span>20 Hz Physics</span>
+                    </div>
                 </div>
             </div>
         </div>

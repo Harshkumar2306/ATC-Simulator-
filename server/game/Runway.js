@@ -14,8 +14,23 @@ class Runway {
     }
 
     release() {
+        if (this.status === 'MAINTENANCE') return;
         this.status = 'FREE';
         this.occupiedBy = null;
+    }
+
+    setMaintenance(enabled) {
+        if (enabled) {
+            if (this.status === 'OCCUPIED') return false;
+            this.status = 'MAINTENANCE';
+            this.occupiedBy = null;
+            return true;
+        }
+        if (this.status === 'MAINTENANCE') {
+            this.status = 'FREE';
+            this.occupiedBy = null;
+        }
+        return true;
     }
 
     toJSON() {

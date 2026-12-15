@@ -1,46 +1,59 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
+import { PlaneLanding, PlaneTakeoff, Search, Wind, LogOut } from 'lucide-react';
 
 const formatTime = (isoString) => {
     if (!isoString) return '--:--';
     return new Date(isoString).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 };
 
-const FlightTable = ({ title, flights, color }) => (
-    <div className="flex-1 min-w-[300px] bg-slate-900 border-4 border-slate-700 rounded-lg overflow-hidden shadow-2xl">
-        <div className={`p-4 ${color === 'amber' ? 'bg-amber-600' : 'bg-blue-600'} text-white font-black text-2xl uppercase tracking-widest text-center shadow-md`}>
-            {title}
+const getStatusBadgeStyle = (ac) => {
+    if (ac.emergency) return 'bg-red-900/80 text-red-200 border border-red-500/60 animate-pulse';
+    switch (ac.state) {
+        case 'AIRBORNE': return 'bg-blue-900/70 text-blue-300 border border-blue-700/50';
+        case 'LANDING': return 'bg-emerald-900/70 text-emerald-300 border border-emerald-700/50';
+        case 'TAXIING': return 'bg-teal-900/70 text-teal-300 border border-teal-700/50';
+        case 'TAXI_OUT': return 'bg-amber-900/70 text-amber-300 border border-amber-700/50';
+        case 'TAKEOFF': return 'bg-indigo-900/70 text-indigo-300 border border-indigo-700/50';
+        default: return 'bg-slate-800 text-slate-300 border border-slate-700';
+    }
+};
+
+const FlightTable = ({ title, icon, flights, color }) => (
+    <div className="flex-1 min-w-[320px] bg-slate-900/90 border-2 border-slate-800 rounded-xl overflow-hidden shadow-2xl flex flex-col">
+        <div className={`p-4 ${color === 'amber' ? 'bg-gradient-to-r from-amber-600 to-amber-700' : 'bg-gradient-to-r from-blue-600 to-blue-700'} text-white font-black text-xl uppercase tracking-widest flex items-center justify-center gap-3 shadow-md`}>
+            {icon}
+            <span>{title}</span>
+            <span className="text-xs font-mono bg-black/25 px-2 py-0.5 rounded-full">{flights.length}</span>
         </div>
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto flex-1">
             <table className="w-full text-left font-mono">
-                <thead className="bg-slate-800 text-slate-400 text-xs uppercase">
+                <thead className="bg-slate-800/80 text-slate-400 text-[11px] uppercase tracking-wider">
                     <tr>
                         <th className="p-3">Time</th>
                         <th className="p-3">Flight</th>
                         <th className="p-3">Status</th>
-                        <th className="p-3">Runway</th>
+                        <th className="p-3 text-right">Runway</th>
                     </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800 text-lg">
+                <tbody className="divide-y divide-slate-800/70 text-sm lg:text-base">
                     {flights.map(f => (
-                        <tr key={f.id} className="hover:bg-slate-800/50 transition-colors">
+                        <tr key={f.id} className="hover:bg-slate-800/40 transition-colors animate-fade-slide">
                             <td className="p-3 text-yellow-400 font-bold">{formatTime(f.spawnTime)}</td>
-                            <td className="p-3 text-white font-bold tracking-wider">{f.callsign}</td>
+                            <td className="p-3 text-white font-bold tracking-wider">
+                                {f.callsign}
+                                <span className="ml-2 text-[10px] text-slate-500 font-normal">[{f.squawk}]</span>
+                            </td>
                             <td className="p-3">
-                                <span className={`px-2 py-1 rounded text-sm font-bold ${f.state === 'AIRBORNE' ? 'bg-blue-900 text-blue-300' :
-                                        f.state === 'LANDING' ? 'bg-amber-900 text-amber-300' :
-                                            f.state === 'TAXIING' ? 'bg-emerald-900 text-emerald-300' :
-                                                f.state === 'TAKEOFF' ? 'bg-indigo-900 text-indigo-300' :
-                                                    'bg-slate-800 text-slate-400'
-                                    }`}>
-                                    {f.state}
+                                <span className={`px-2 py-0.5 rounded text-xs font-bold inline-block ${getStatusBadgeStyle(f)}`}>
+                                    {f.emergency ? 'PRIORITY / EMERGENCY' : (f.status || f.state)}
                                 </span>
                             </td>
-                            <td className="p-3 text-slate-300">{f.targetRunway || '-'}</td>
+                            <td className="p-3 text-right text-slate-300 font-bold">{f.targetRunway || '—'}</td>
                         </tr>
                     ))}
                     {flights.length === 0 && (
                         <tr>
-                            <td colSpan="4" className="p-8 text-center text-slate-600 italic">No flights scheduled</td>
+                            <td colSpan="4" className="p-8 text-center text-slate-600 italic text-sm">No matching flights scheduled</td>
                         </tr>
                     )}
                 </tbody>
@@ -49,50 +62,109 @@ const FlightTable = ({ title, flights, color }) => (
     </div>
 );
 
-const PassengerDashboard = ({ gameState, onLogout }) => {
-    const { aircrafts = [] } = gameState || {};
+const PassengerDashboard = ({ gameState, connected = false, onLogout }) => {
+    const [now, setNow] = useState(() => new Date());
+    const [search, setSearch] = useState('');
 
-    // Combine aircrafts with history if available, but for now just use active
-    const activeFlights = aircrafts; // This view shows current active flights
+    useEffect(() => {
+        const timer = setInterval(() => setNow(new Date()), 1000);
+        return () => clearInterval(timer);
+    }, []);
 
-    const arrivals = activeFlights.filter(a => a.type === 'ARRIVAL');
-    const departures = activeFlights.filter(a => a.type === 'DEPARTURE');
+    const { aircrafts = [], runways = [], weather = null, paused = false } = gameState || {};
 
+    const filtered = aircrafts.filter(a =>
+        !search.trim() || a.callsign.toLowerCase().includes(search.trim().toLowerCase())
+    );
 
+    const arrivals = filtered.filter(a => a.type === 'ARRIVAL');
+    const departures = filtered.filter(a => a.type === 'DEPARTURE');
 
     return (
-        <div className="min-h-screen bg-slate-950 p-6 flex flex-col gap-8 font-sans">
+        <div className="min-h-screen bg-slate-950 radar-grid-bg p-4 lg:p-6 flex flex-col gap-6 font-sans">
             {/* Header */}
-            <header className="flex justify-between items-center border-b border-slate-800 pb-6">
+            <header className="flex flex-wrap justify-between items-center gap-4 border-b border-slate-800 pb-5">
                 <div>
-                    <h1 className="text-4xl font-black text-white tracking-widest uppercase">
-                        <span className="text-blue-500">AIRPORT</span> STATUS
-                    </h1>
-                    <p className="text-slate-500 text-sm mt-1 uppercase tracking-widest">Live Flight Information Display System</p>
-                </div>
-                <div className="bg-slate-900 px-6 py-3 rounded-lg border border-slate-800 text-right">
-                    <div className="text-xs text-slate-500 uppercase tracking-widest mb-1">Local Time</div>
-                    <div className="text-2xl font-mono text-yellow-500 font-bold">
-                        {new Date().toLocaleTimeString()}
+                    <div className="flex items-center gap-3">
+                        <h1 className="text-3xl lg:text-4xl font-black text-white tracking-widest uppercase">
+                            <span className="text-blue-500">AIRPORT</span> STATUS
+                        </h1>
+                        <span className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                            connected ? 'bg-emerald-950/70 text-emerald-400 border-emerald-700' : 'bg-red-950/70 text-red-400 border-red-700'
+                        }`}>
+                            {paused ? 'PAUSED' : connected ? 'LIVE FEED' : 'RECONNECTING'}
+                        </span>
                     </div>
+                    <p className="text-slate-500 text-xs lg:text-sm mt-1 uppercase tracking-widest">
+                        Live Flight Information Display System
+                    </p>
                 </div>
-                <button
-                    onClick={onLogout}
-                    className="text-xs text-slate-500 hover:text-white font-mono uppercase tracking-wider border border-slate-800 px-4 py-2 rounded hover:bg-slate-800 transition-colors"
-                >
-                    Exit View
-                </button>
+
+                {/* Live Weather & Runway Summary */}
+                <div className="flex flex-wrap items-center gap-4">
+                    {weather && (
+                        <div className="bg-slate-900/80 px-4 py-2.5 rounded-lg border border-slate-800 flex items-center gap-3 font-mono text-xs">
+                            <Wind className="w-4 h-4 text-sky-400" />
+                            <div>
+                                <div className="text-[10px] text-slate-500 uppercase">Field Conditions</div>
+                                <div className="text-slate-200 font-bold">
+                                    {weather.windHeading.toString().padStart(3, '0')}° @ {weather.windSpeed}kt • {weather.condition || 'VFR'}
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="bg-slate-900/80 px-5 py-2.5 rounded-lg border border-slate-800 text-right">
+                        <div className="text-[10px] text-slate-500 uppercase tracking-widest">Local Time</div>
+                        <div className="text-xl lg:text-2xl font-mono text-yellow-400 font-bold leading-tight">
+                            {now.toLocaleTimeString([], { hour12: false })}
+                        </div>
+                    </div>
+
+                    <button
+                        onClick={onLogout}
+                        className="flex items-center gap-2 text-xs text-slate-400 hover:text-white font-mono uppercase tracking-wider border border-slate-800 px-4 py-3 rounded-lg hover:bg-slate-800 transition-colors"
+                    >
+                        <LogOut className="w-3.5 h-3.5" />
+                        Exit View
+                    </button>
+                </div>
             </header>
 
+            {/* Search & Active Runways Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="relative w-full sm:w-72">
+                    <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                        type="text"
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Search flight number (e.g. AA)..."
+                        className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-9 pr-3 py-2 text-xs font-mono text-slate-200 placeholder-slate-600 focus:outline-none focus:border-blue-500"
+                    />
+                </div>
+
+                <div className="flex items-center gap-2 text-xs font-mono">
+                    {runways.map(rw => (
+                        <span key={rw.id} className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300">
+                            RWY <strong className="text-white">{rw.id}</strong>:{' '}
+                            <span className={rw.status === 'FREE' ? 'text-emerald-400' : rw.status === 'MAINTENANCE' ? 'text-amber-400' : 'text-red-400'}>
+                                {rw.status}
+                            </span>
+                        </span>
+                    ))}
+                </div>
+            </div>
+
             {/* Boards */}
-            <div className="flex flex-wrap gap-8">
-                <FlightTable title="Arrivals" flights={arrivals} color="blue" />
-                <FlightTable title="Departures" flights={departures} color="amber" />
+            <div className="flex flex-wrap gap-6 flex-1">
+                <FlightTable title="Arrivals" icon={<PlaneLanding className="w-6 h-6" />} flights={arrivals} color="blue" />
+                <FlightTable title="Departures" icon={<PlaneTakeoff className="w-6 h-6" />} flights={departures} color="amber" />
             </div>
 
             {/* Footer Info */}
-            <footer className="mt-auto text-center text-slate-600 text-xs uppercase tracking-widest py-6">
-                <p>Information provided for simulation purposes only</p>
+            <footer className="mt-auto text-center text-slate-600 text-xs uppercase tracking-widest py-3">
+                <p>Information provided for real-time ATC simulation purposes only</p>
             </footer>
         </div>
     );

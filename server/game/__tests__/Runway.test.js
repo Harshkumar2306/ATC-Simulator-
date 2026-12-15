@@ -46,4 +46,21 @@ describe('Runway Unit Tests', () => {
             occupiedBy: 'AIRCRAFT_123'
         });
     });
+
+    test('should toggle MAINTENANCE status when FREE and reject when OCCUPIED', () => {
+        expect(runway.setMaintenance(true)).toBe(true);
+        expect(runway.status).toBe('MAINTENANCE');
+        expect(runway.occupy('AIRCRAFT_123')).toBe(false);
+
+        // release() must not overwrite MAINTENANCE
+        runway.release();
+        expect(runway.status).toBe('MAINTENANCE');
+
+        expect(runway.setMaintenance(false)).toBe(true);
+        expect(runway.status).toBe('FREE');
+
+        runway.occupy('AIRCRAFT_123');
+        expect(runway.setMaintenance(true)).toBe(false);
+        expect(runway.status).toBe('OCCUPIED');
+    });
 });

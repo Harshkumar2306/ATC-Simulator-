@@ -28,12 +28,12 @@ class ConflictDetector {
                 if (altDiff >= this.verticalMinima) continue;
 
                 if (dist < this.raThreshold) {
-                    conflicts.push({ a1: a1.id, a2: a2.id, dist, type: 'RA' }); // Resolution Advisory (Critical)
+                    conflicts.push({ a1: a1.id, a2: a2.id, dist, altDiff, type: 'RA' }); // Resolution Advisory (Critical)
                     if (Math.random() < 0.05) { // Log occasionally to avoid spam
-                        this.gameServer.log(`TCAS RA: ${a1.callsign} & ${a2.callsign} - COLLISION IMMINENT!`);
+                        this.gameServer.log(`TCAS RA: ${a1.callsign} & ${a2.callsign} - COLLISION IMMINENT!`, 'CRITICAL');
                     }
                 } else if (dist < this.taThreshold) {
-                    conflicts.push({ a1: a1.id, a2: a2.id, dist, type: 'TA' }); // Traffic Advisory (Warning)
+                    conflicts.push({ a1: a1.id, a2: a2.id, dist, altDiff, type: 'TA' }); // Traffic Advisory (Warning)
                 }
             }
         }

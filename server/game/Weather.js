@@ -54,16 +54,16 @@ class WeatherSystem {
         }
 
         // Randomly spawn storm cells
-        if (Math.random() < 0.001 * dt && this.stormCells.length < 3) {
+        if (Math.random() < 0.005 * dt && this.stormCells.length < 3) {
             const angle = Math.random() * Math.PI * 2;
             const distance = 100; // Spawn on edge of radar
             const x = Math.cos(angle) * distance;
             const y = Math.sin(angle) * distance;
             
-            // Storm moves somewhat with the wind
-            const windRad = this.windHeading * (Math.PI / 180);
-            const dx = Math.cos(windRad) * (this.windSpeed / 10) + (Math.random() - 0.5);
-            const dy = Math.sin(windRad) * (this.windSpeed / 10) + (Math.random() - 0.5);
+            // Storm moves somewhat with the wind (compass heading -> math angle)
+            const windRad = (this.windHeading - 90) * (Math.PI / 180);
+            const dx = Math.cos(windRad) * (this.windSpeed / 10) + (Math.random() - 0.5) * 0.5;
+            const dy = Math.sin(windRad) * (this.windSpeed / 10) + (Math.random() - 0.5) * 0.5;
             
             const radius = Math.random() * 15 + 10;
             const intensity = Math.floor(Math.random() * 3) + 1;
@@ -81,17 +81,25 @@ class WeatherSystem {
     }
 
     getWindVector() {
-        const rad = this.windHeading * (Math.PI / 180);
+        const rad = (this.windHeading - 90) * (Math.PI / 180);
         return {
             x: Math.cos(rad) * (this.windSpeed / 100), // Scaled down for game units
             y: Math.sin(rad) * (this.windSpeed / 100)
         };
     }
 
+    getCondition() {
+        const hasSevere = this.stormCells.some(s => s.intensity === 3);
+        if (hasSevere || this.windSpeed >= 30) return 'IFR';
+        if (this.stormCells.length > 0 || this.windSpeed >= 20) return 'MVFR';
+        return 'VFR';
+    }
+
     toJSON() {
         return {
             windHeading: Math.floor(this.windHeading),
             windSpeed: Math.floor(this.windSpeed),
+            condition: this.getCondition(),
             storms: this.stormCells.map(s => s.toJSON())
         };
     }

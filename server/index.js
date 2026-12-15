@@ -32,6 +32,16 @@ app.post('/login', (req, res) => {
     res.json({ success: true, token: issueToken() });
 });
 
+app.get('/health', (req, res) => {
+    res.json({
+        status: 'ok',
+        uptime: Math.round(process.uptime()),
+        activeAircrafts: game.aircrafts.size,
+        paused: game.paused,
+        simSpeed: game.simSpeed
+    });
+});
+
 // Escape a value for safe inclusion in a CSV cell
 const csvCell = (val) => {
     if (val === null || val === undefined) return '"-"';

@@ -89,26 +89,27 @@ const RadarView = ({
         };
     }, []);
 
-    // ResizeObserver for crisp HiDPI Canvas sizing
+    // ResizeObserver for crisp HiDPI Canvas sizing (uses clientWidth/clientHeight & equality guard to prevent expansion loops)
     useEffect(() => {
         const container = containerRef.current;
         const canvas = canvasRef.current;
         if (!container || !canvas) return;
 
         const updateSize = () => {
-            const rect = container.getBoundingClientRect();
             const dpr = window.devicePixelRatio || 1;
-            const w = Math.max(300, Math.floor(rect.width));
-            const h = Math.max(300, Math.floor(rect.height));
+            const w = Math.max(300, container.clientWidth);
+            const h = Math.max(300, container.clientHeight);
+            const targetW = Math.floor(w * dpr);
+            const targetH = Math.floor(h * dpr);
 
-            canvas.width = Math.floor(w * dpr);
-            canvas.height = Math.floor(h * dpr);
-            canvas.style.width = `${w}px`;
-            canvas.style.height = `${h}px`;
+            if (canvas.width !== targetW || canvas.height !== targetH) {
+                canvas.width = targetW;
+                canvas.height = targetH;
 
-            const ctx = canvas.getContext('2d');
-            if (ctx) {
-                ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                const ctx = canvas.getContext('2d');
+                if (ctx) {
+                    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+                }
             }
 
             viewportRef.current = {
@@ -737,7 +738,7 @@ const RadarView = ({
     const canVector = selectedAircraft && selectedAircraft.state === 'AIRBORNE';
 
     return (
-        <div ref={containerRef} className="relative w-full h-full bg-[#0b1221] rounded-xl overflow-hidden shadow-2xl border border-slate-800 select-none">
+        <div ref={containerRef} className="relative w-full h-full min-h-0 bg-[#0b1221] rounded-xl overflow-hidden shadow-2xl border border-slate-800 select-none">
             {/* Top-Right Interactive Radar Controls */}
             <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
                 {canVector && (
@@ -887,7 +888,7 @@ const RadarView = ({
                 onMouseMove={handleCanvasMouseMove}
                 onMouseLeave={handleCanvasMouseLeave}
                 onClick={handleCanvasClick}
-                className="w-full h-full block"
+                className="absolute inset-0 w-full h-full block"
             />
         </div>
     );

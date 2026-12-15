@@ -179,7 +179,7 @@ function App() {
   const activeTA = conflicts.filter(c => c.type === 'TA').length;
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-black text-slate-200 font-sans selection:bg-emerald-500/30 flex flex-col">
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-black text-slate-200 font-sans selection:bg-emerald-500/30 flex flex-col">
       {/* Header */}
       <header className="bg-slate-900/85 backdrop-blur-md border-b border-slate-800/80 px-4 lg:px-6 py-3 flex flex-wrap justify-between items-center gap-3 shadow-[0_4px_30px_rgba(0,0,0,0.5)] relative z-20">
         {/* Brand */}
@@ -334,9 +334,9 @@ function App() {
       </header>
 
       {/* Main Content */}
-      <main className="p-3 lg:p-4 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 flex-1 lg:h-[calc(100vh-68px)] overflow-hidden">
+      <main className="p-3 lg:p-4 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 flex-1 min-h-0 overflow-y-auto lg:overflow-hidden">
         {/* Left Panel: Flight List, Runways & Comms */}
-        <div className="lg:col-span-4 xl:col-span-3 flex flex-col gap-3 h-[540px] lg:h-full overflow-hidden">
+        <div className="lg:col-span-4 xl:col-span-3 flex flex-col gap-3 h-[540px] lg:h-full min-h-0 overflow-hidden">
           <div className="min-h-0 overflow-hidden flex flex-col" style={{ flex: 2.2 }}>
             <FlightList
               aircrafts={aircrafts}
@@ -367,7 +367,7 @@ function App() {
         </div>
 
         {/* Center Panel: Radar View */}
-        <div className="lg:col-span-8 xl:col-span-9 h-[500px] lg:h-full bg-slate-900/40 backdrop-blur-xl rounded-xl border border-slate-800/60 shadow-2xl overflow-hidden relative">
+        <div className="lg:col-span-8 xl:col-span-9 h-[500px] lg:h-full min-h-0 bg-slate-900/40 backdrop-blur-xl rounded-xl border border-slate-800/60 shadow-2xl overflow-hidden relative">
           <div className="absolute top-3 left-3 z-10 flex items-center gap-2 bg-slate-950/85 backdrop-blur px-3 py-1.5 rounded border border-slate-700/60">
             <Radio size={13} className={paused ? 'text-amber-400' : 'text-emerald-500 animate-pulse'} />
             <span className={`text-[11px] font-mono font-bold ${paused ? 'text-amber-400' : 'text-emerald-400'}`}>

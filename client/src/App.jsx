@@ -255,8 +255,8 @@ function App() {
       {/* Main Content */}
       <main className="p-3 lg:p-4 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-4 flex-1 min-h-0 overflow-y-auto lg:overflow-hidden">
         {/* Left Panel: Flight List, Runways & Comms */}
-        <div className="lg:col-span-4 xl:col-span-3 flex flex-col gap-3 h-[540px] lg:h-full min-h-0 overflow-hidden">
-          <div className="min-h-0 overflow-hidden flex flex-col" style={{ flex: 2.2 }}>
+        <div className="lg:col-span-4 xl:col-span-3 flex flex-col gap-2.5 h-[540px] lg:h-full min-h-0 overflow-hidden">
+          <div className="min-h-0 overflow-hidden flex flex-col" style={{ flex: 3 }}>
             <FlightList
               aircrafts={aircrafts}
               runways={runways}
@@ -277,7 +277,7 @@ function App() {
             />
           </div>
 
-          <div className="min-h-0 overflow-hidden flex flex-col" style={{ flex: 1 }}>
+          <div className="min-h-0 overflow-hidden flex flex-col" style={{ flex: 0.9 }}>
             <LogPanel
               logs={logs}
               onClear={() => handleCommand('CLEAR_LOGS')}

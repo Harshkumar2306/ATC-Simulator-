@@ -33,6 +33,8 @@ function App() {
   const [micOn, setMicOn] = useState(false);
   const [localSpeaking, setLocalSpeaking] = useState(false);
   const [voicePeers, setVoicePeers] = useState([]);
+  const [voiceMode, setVoiceMode] = useState('off'); // 'off' | 'waiting' | 'connecting' | 'p2p' | 'relay'
+  const [playbackBlocked, setPlaybackBlocked] = useState(false);
   const [operatorName, setOperatorName] = useState(() => localStorage.getItem('atc_operator_name') || 'Controller');
   const [showNameEditor, setShowNameEditor] = useState(false);
   const [nameDraft, setNameDraft] = useState(() => localStorage.getItem('atc_operator_name') || '');
@@ -64,9 +66,17 @@ function App() {
     voice.onLocalSpeaking = (speaking) => {
       setLocalSpeaking(speaking);
     };
+    voice.onStatusChange = (mode) => {
+      setVoiceMode(mode);
+    };
+    voice.onPlaybackBlocked = (blocked) => {
+      setPlaybackBlocked(blocked);
+    };
     return () => {
       voice.onError = null;
       voice.onLocalSpeaking = null;
+      voice.onStatusChange = null;
+      voice.onPlaybackBlocked = null;
       voice.leave();
     };
   }, [showToast]);
@@ -120,7 +130,10 @@ function App() {
       showToast(err?.message || 'Command rejected.', 'error');
     };
     const onVoicePeers = (peers) => {
-      if (Array.isArray(peers)) setVoicePeers(peers);
+      if (Array.isArray(peers)) {
+        setVoicePeers(peers);
+        voice.updatePeers(peers, socket.id);
+      }
     };
 
     socket.on('connect', onConnect);
@@ -235,6 +248,7 @@ function App() {
         showToast('Speaker muted — live voice disconnected.', 'info');
       }
     } else {
+      voice.unlockAudio();
       sound.playClick();
     }
   };
@@ -245,6 +259,9 @@ function App() {
       return;
     }
     const next = !micOn;
+    if (next) {
+      voice.unlockAudio();
+    }
     setMicOn(next);
     if (next) {
       sound.playClick();
@@ -417,26 +434,58 @@ function App() {
           </button>
 
           {/* Live Voice Mic Button (active only when Speaker is also ON) */}
-          <button
-            onClick={toggleMic}
-            aria-label={voiceActive ? 'Disable live microphone' : 'Enable live microphone'}
-            title={
-              muted
-                ? 'Turn Speaker ON first to use live voice comms'
-                : voiceActive
-                ? 'Live voice active — click to close mic'
-                : 'Open Mic to talk with other controllers on frequency'
-            }
-            className={`p-1.5 rounded border transition-all focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 ${
-              voiceActive
-                ? localSpeaking
-                  ? 'border-emerald-400 bg-emerald-600/30 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.5)]'
-                  : 'border-sky-500/80 bg-sky-950/60 text-sky-300 shadow-[0_0_10px_rgba(56,189,248,0.25)]'
-                : 'border-slate-800 text-slate-500 hover:text-slate-300 hover:border-slate-700'
-            }`}
-          >
-            {voiceActive ? <Mic size={14} /> : <MicOff size={14} />}
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              onClick={toggleMic}
+              aria-label={voiceActive ? 'Disable live microphone' : 'Enable live microphone'}
+              title={
+                muted
+                  ? 'Turn Speaker ON first to use live voice comms'
+                  : voiceActive
+                  ? 'Live voice active — click to close mic'
+                  : 'Open Mic to talk with other controllers on frequency'
+              }
+              className={`p-1.5 rounded border transition-all focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 ${
+                voiceActive
+                  ? localSpeaking
+                    ? 'border-emerald-400 bg-emerald-600/30 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.5)]'
+                    : 'border-sky-500/80 bg-sky-950/60 text-sky-300 shadow-[0_0_10px_rgba(56,189,248,0.25)]'
+                  : 'border-slate-800 text-slate-500 hover:text-slate-300 hover:border-slate-700'
+              }`}
+            >
+              {voiceActive ? <Mic size={14} /> : <MicOff size={14} />}
+            </button>
+            {voiceActive && voiceMode !== 'off' && (
+              <span
+                title={
+                  voiceMode === 'p2p'
+                    ? 'Direct peer-to-peer WebRTC audio'
+                    : voiceMode === 'relay'
+                    ? 'Server-relayed audio (works across mobile 4G/5G & Wi-Fi)'
+                    : voiceMode === 'connecting'
+                    ? 'Negotiating voice connection...'
+                    : 'Waiting for another controller to open Mic & Speaker'
+                }
+                className={`px-1.5 py-0.5 rounded border text-[9px] font-mono font-bold uppercase tracking-wider ${
+                  voiceMode === 'p2p'
+                    ? 'border-emerald-600/60 bg-emerald-950/60 text-emerald-300'
+                    : voiceMode === 'relay'
+                    ? 'border-sky-600/60 bg-sky-950/60 text-sky-300'
+                    : voiceMode === 'connecting'
+                    ? 'border-amber-600/60 bg-amber-950/60 text-amber-300'
+                    : 'border-slate-700 bg-slate-900/70 text-slate-400'
+                }`}
+              >
+                {voiceMode === 'p2p'
+                  ? 'P2P'
+                  : voiceMode === 'relay'
+                  ? 'RELAY'
+                  : voiceMode === 'connecting'
+                  ? 'SYNC'
+                  : 'WAIT'}
+              </span>
+            )}
+          </div>
 
           {/* Speaker Button */}
           <button
@@ -529,6 +578,17 @@ function App() {
               <Mic size={12} className="text-emerald-300" />
               <span>{speakingLabel}</span>
             </div>
+          )}
+
+          {/* Mobile Autoplay Unlock Prompt */}
+          {voiceActive && playbackBlocked && (
+            <button
+              onClick={() => voice.unlockAudio()}
+              className="absolute top-14 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-amber-950/95 hover:bg-amber-900 border border-amber-400/80 text-amber-100 px-4 py-1.5 rounded-full shadow-xl text-[11px] font-mono font-bold transition-colors animate-fade-slide"
+            >
+              <Volume2 size={13} className="text-amber-300" />
+              <span>Tap to enable audio</span>
+            </button>
           )}
 
           <RadarView

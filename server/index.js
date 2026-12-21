@@ -398,6 +398,24 @@ io.on('connection', (socket) => {
         io.to(to).emit('voice:ice', { from: socket.id, candidate });
     });
 
+    // Automatic low-bandwidth binary PCM relay fallback (ensures phone 4G/5G <-> Wi-Fi works behind symmetric NAT)
+    socket.on('voice:audio', (payload) => {
+        if (socket.data.role !== 'CONTROLLER' || !payload) return;
+        const sender = voicePeers.get(socket.id);
+        if (!sender) return;
+        const { pcm, sampleRate } = payload;
+        if (!pcm || typeof pcm !== 'object' || Array.isArray(pcm)) return;
+        const byteLen = pcm.byteLength || pcm.length || 0;
+        if (byteLen === 0 || byteLen > 32768) return;
+        const safeRate = Math.max(8000, Math.min(48000, Number(sampleRate) || 16000));
+        socket.to(VOICE_ROOM).emit('voice:audio', {
+            from: socket.id,
+            name: sender.name,
+            sampleRate: safeRate,
+            pcm
+        });
+    });
+
     socket.on('disconnect', () => {
         leaveVoiceChannel(socket);
         console.log(`Client disconnected: ${socket.id}`);

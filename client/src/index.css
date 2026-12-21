@@ -32,6 +32,44 @@
   animation: fadeInSlide 0.25s ease-out both;
 }
 
+@keyframes radarSweepSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-radar-sweep {
+  animation: radarSweepSpin 4.8s linear infinite;
+}
+
+@keyframes blipPing {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.95);
+  }
+  45% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+}
+
+.animate-blip-ping {
+  animation: blipPing 4.8s ease-in-out infinite;
+}
+
+@keyframes shakeX {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-5px); }
+  40%, 80% { transform: translateX(5px); }
+}
+
+.animate-shake {
+  animation: shakeX 0.35s ease-in-out;
+}
+
 /* Custom Scrollbar for "Control Room" feel */
 ::-webkit-scrollbar {
   width: 6px;

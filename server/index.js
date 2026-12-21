@@ -7,6 +7,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const GameServer = require('./game/GameServer');
 const db = require('./db');
+const { csvCell, buildCsvReport, streamPdfReport } = require('./reports');
 
 const app = express();
 
@@ -59,199 +60,15 @@ app.get('/api/history', (req, res) => {
     }, limit);
 });
 
-// Formula-safe RFC-4180 CSV cell escaping
-const csvCell = (val) => {
-    if (val === null || val === undefined) return '"-"';
-    let str = String(val);
-    if (/^[=+\-@\t\r]/.test(str)) {
-        str = `'${str}`;
-    }
-    return `"${str.replace(/"/g, '""')}"`;
-};
-
 app.get('/export', (req, res) => {
-    const active = Array.from(game.aircrafts.values());
-    const completed = game.completedFlights || [];
-    const allFlights = [...active, ...completed];
-    allFlights.sort((a, b) => new Date(b.spawnTime) - new Date(a.spawnTime));
-
-    const columns = [
-        { id: 'spawnTime', title: 'Start Time (UTC)' },
-        { id: 'callsign', title: 'Flight' },
-        { id: 'wakeCategory', title: 'Wake' },
-        { id: 'type', title: 'Type' },
-        { id: 'origin', title: 'Origin' },
-        { id: 'dest', title: 'Dest' },
-        { id: 'gate', title: 'Gate' },
-        { id: 'squawk', title: 'Squawk' },
-        { id: 'state', title: 'Phase' },
-        { id: 'status', title: 'Outcome / Status' },
-        { id: 'actionTime', title: 'Action Time (UTC)' },
-        { id: 'altitude', title: 'Altitude (ft)' },
-        { id: 'speed', title: 'Speed (kts)' },
-        { id: 'fuel', title: 'Fuel (s)' },
-        { id: 'targetRunway', title: 'Runway' }
-    ];
-
-    const csvRows = [columns.map(c => csvCell(c.title)).join(',')];
-
-    allFlights.forEach(ac => {
-        const values = columns.map(col => {
-            let val = ac[col.id];
-            if (['spawnTime', 'actionTime'].includes(col.id)) {
-                val = val ? new Date(val).toISOString() : '-';
-            } else if (typeof val === 'number' && ['speed', 'heading', 'altitude', 'fuel'].includes(col.id)) {
-                val = Math.round(val);
-            }
-            return csvCell(val);
-        });
-        csvRows.push(values.join(','));
-    });
-
+    const csv = buildCsvReport(game);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="atc_full_report.csv"');
-    res.send(csvRows.join('\n'));
+    res.send(csv);
 });
 
-const formatUtcTime = (d) => {
-    if (!d) return '-';
-    return new Date(d).toISOString().slice(11, 19); // HH:MM:SS UTC
-};
-
 app.get('/export/pdf', (req, res) => {
-    const PDFDocument = require('pdfkit');
-    const active = Array.from(game.aircrafts.values());
-    const completed = game.completedFlights || [];
-    const allFlights = [...active, ...completed];
-    allFlights.sort((a, b) => new Date(b.spawnTime) - new Date(a.spawnTime));
-
-    const totalFlights = allFlights.length;
-    const totalArrivals = allFlights.filter(a => a.type === 'ARRIVAL').length;
-    const totalDepartures = allFlights.filter(a => a.type === 'DEPARTURE').length;
-    const totalCrashed = allFlights.filter(a => a.status === 'CRASHED').length;
-
-    const doc = new PDFDocument({ layout: 'landscape', margin: 40, bufferPages: true });
-    let closed = false;
-    res.on('close', () => { closed = true; });
-    doc.on('error', (err) => {
-        console.error('PDF generation error:', err);
-        if (!res.headersSent) res.status(500).end('PDF generation failed');
-    });
-
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', 'attachment; filename="atc_full_report.pdf"');
-    doc.pipe(res);
-
-    // Corporate Header
-    doc.font('Helvetica-Bold').fontSize(22).fillColor('#0f172a').text('ATC SIMULATOR COMMAND CENTER', { align: 'center' });
-    doc.fontSize(11).fillColor('#64748b').text('OFFICIAL OPERATIONS LOG REPORT (UTC)', { align: 'center' });
-    doc.moveDown(0.5);
-    doc.moveTo(40, doc.y).lineTo(752, doc.y).strokeColor('#cbd5e1').lineWidth(1.5).stroke();
-    doc.moveDown(0.8);
-
-    // Summary Box
-    const summaryTop = doc.y;
-    doc.rect(40, summaryTop, 712, 38).fillAndStroke('#f8fafc', '#e2e8f0');
-    const boxY = summaryTop + 13;
-    doc.fillColor('#1e293b').fontSize(10).font('Helvetica-Bold');
-    doc.text(`Total: ${totalFlights}`, 56, boxY);
-    doc.font('Helvetica').text(`Active: ${active.length}  |  Completed: ${completed.length}`, 150, boxY);
-    doc.text(`Arrivals: ${totalArrivals}  |  Departures: ${totalDepartures}`, 330, boxY);
-    if (totalCrashed > 0) doc.fillColor('#dc2626').font('Helvetica-Bold').text(`Incidents: ${totalCrashed}`, 510, boxY);
-    doc.fillColor('#475569').font('Helvetica').text(`Generated: ${new Date().toISOString().replace('T', ' ').slice(0, 19)}Z`, 585, boxY);
-    doc.y = summaryTop + 50;
-
-    let y = doc.y;
-
-    const cols = {
-        time: 48,
-        callsign: 112,
-        route: 174,
-        squawk: 244,
-        type: 294,
-        status: 356,
-        alt: 462,
-        spd: 518,
-        fuel: 568,
-        rwy: 620,
-        action: 668
-    };
-
-    const drawHeader = (startY) => {
-        doc.rect(40, startY, 712, 24).fill('#0f172a');
-        doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(9);
-        const textY = startY + 8;
-        doc.text('Start (Z)', cols.time, textY);
-        doc.text('Flight', cols.callsign, textY);
-        doc.text('Route', cols.route, textY);
-        doc.text('Squawk', cols.squawk, textY);
-        doc.text('Type', cols.type, textY);
-        doc.text('Outcome / Status', cols.status, textY);
-        doc.text('Alt (ft)', cols.alt, textY);
-        doc.text('Spd (kt)', cols.spd, textY);
-        doc.text('Fuel (s)', cols.fuel, textY);
-        doc.text('Rwy', cols.rwy, textY);
-        doc.text('Action (Z)', cols.action, textY);
-    };
-
-    drawHeader(y);
-    y += 24;
-
-    doc.font('Helvetica').fontSize(8.5);
-
-    allFlights.forEach((ac, index) => {
-        if (closed) return;
-        if (y > 515) {
-            doc.addPage({ layout: 'landscape', margin: 40 });
-            y = 44;
-            drawHeader(y);
-            y += 24;
-            doc.font('Helvetica').fontSize(8.5);
-        }
-
-        doc.rect(40, y, 712, 19).fill(index % 2 === 0 ? '#f8fafc' : '#ffffff');
-        const textY = y + 5;
-
-        doc.fillColor('#64748b').font('Helvetica').text(formatUtcTime(ac.spawnTime), cols.time, textY);
-
-        const isIncident = ac.emergency || ac.status === 'CRASHED';
-        doc.fillColor(isIncident ? '#dc2626' : '#0f172a').font('Helvetica-Bold');
-        doc.text(`${ac.callsign} (${ac.wakeCategory || 'M'})`, cols.callsign, textY);
-
-        doc.fillColor('#475569').font('Helvetica').text(`${ac.origin || '-'}>${ac.dest || '-'}`, cols.route, textY);
-        doc.fillColor('#64748b').text(ac.squawk || '-', cols.squawk, textY);
-        doc.fillColor('#334155').text(ac.type === 'ARRIVAL' ? 'ARR' : 'DEP', cols.type, textY);
-
-        // Status color check — CRASHED/DIVERTED MUST take precedence over FINISHED
-        if (ac.status === 'CRASHED') doc.fillColor('#dc2626').font('Helvetica-Bold');
-        else if (ac.status === 'DIVERTED/LOST') doc.fillColor('#d97706').font('Helvetica-Bold');
-        else if (ac.state === 'FINISHED') doc.fillColor('#059669').font('Helvetica-Bold');
-        else doc.fillColor('#0284c7').font('Helvetica-Bold');
-        doc.text(ac.status || ac.state, cols.status, textY, { width: 100, ellipsis: true });
-
-        doc.fillColor('#475569').font('Helvetica');
-        doc.text(Math.round(ac.altitude || 0).toString(), cols.alt, textY);
-        doc.text(Math.round(ac.speed || 0).toString(), cols.spd, textY);
-
-        const criticalFuel = (ac.fuel || 0) < 60;
-        doc.fillColor(criticalFuel ? '#dc2626' : '#475569').font(criticalFuel ? 'Helvetica-Bold' : 'Helvetica');
-        doc.text(Math.round(ac.fuel || 0).toString(), cols.fuel, textY);
-
-        doc.fillColor('#334155').font('Helvetica').text(ac.targetRunway || '-', cols.rwy, textY);
-        doc.fillColor('#64748b').text(formatUtcTime(ac.actionTime), cols.action, textY);
-
-        y += 19;
-    });
-
-    const range = doc.bufferedPageRange();
-    for (let i = range.start; i < range.start + range.count; i++) {
-        doc.switchToPage(i);
-        doc.rect(40, 560, 712, 1).fill('#e2e8f0');
-        doc.font('Helvetica').fontSize(8).fillColor('#94a3b8');
-        doc.text(`Page ${i + 1} of ${range.count} • ATC Simulator Operations Report`, 40, 570, { align: 'center' });
-    }
-
-    doc.end();
+    streamPdfReport(game, res);
 });
 
 const server = http.createServer(app);

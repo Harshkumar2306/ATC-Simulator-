@@ -6,11 +6,20 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const GameServer = require('./game/GameServer');
-
-require('./db'); // Initialize the MongoDB connection (used by the game engine for telemetry)
+const db = require('./db');
 
 const app = express();
-app.use(cors());
+
+// Env-configurable CORS allowlist (defaults to open in dev / unset so existing deploys stay working)
+const allowedOrigins = process.env.CORS_ORIGINS
+    ? process.env.CORS_ORIGINS.split(',').map(s => s.trim()).filter(Boolean)
+    : null;
+
+const corsOptions = allowedOrigins
+    ? { origin: allowedOrigins, methods: ['GET', 'POST'] }
+    : { origin: '*', methods: ['GET', 'POST'] };
+
+app.use(cors(corsOptions));
 app.use(express.json());
 
 // In-memory token store, bounded so it can never grow forever
@@ -19,7 +28,6 @@ const MAX_TOKENS = 1000;
 
 function issueToken() {
     if (TOKENS.size >= MAX_TOKENS) {
-        // Sets preserve insertion order - evict the oldest token first
         TOKENS.delete(TOKENS.values().next().value);
     }
     const token = crypto.randomUUID();
@@ -28,7 +36,6 @@ function issueToken() {
 }
 
 app.post('/login', (req, res) => {
-    // Open access for portfolio showcase
     res.json({ success: true, token: issueToken() });
 });
 
@@ -37,32 +44,49 @@ app.get('/health', (req, res) => {
         status: 'ok',
         uptime: Math.round(process.uptime()),
         activeAircrafts: game.aircrafts.size,
-        paused: game.paused
+        paused: game.paused,
+        dbConnected: db.isConnected()
     });
 });
 
-// Escape a value for safe inclusion in a CSV cell
+app.get('/api/history', (req, res) => {
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+    db.getAllLogs((err, logs) => {
+        if (err) {
+            return res.status(500).json({ error: 'Failed to retrieve history logs.' });
+        }
+        res.json({ count: logs.length, logs });
+    }, limit);
+});
+
+// Formula-safe RFC-4180 CSV cell escaping
 const csvCell = (val) => {
     if (val === null || val === undefined) return '"-"';
-    return `"${String(val).replace(/"/g, '""')}"`;
+    let str = String(val);
+    if (/^[=+\-@\t\r]/.test(str)) {
+        str = `'${str}`;
+    }
+    return `"${str.replace(/"/g, '""')}"`;
 };
 
 app.get('/export', (req, res) => {
-    // Combine Active and Completed flights
     const active = Array.from(game.aircrafts.values());
     const completed = game.completedFlights || [];
     const allFlights = [...active, ...completed];
-
-    // Sort by latest action or spawn
-    allFlights.sort((a, b) => b.spawnTime - a.spawnTime);
+    allFlights.sort((a, b) => new Date(b.spawnTime) - new Date(a.spawnTime));
 
     const columns = [
-        { id: 'spawnTime', title: 'Start Time' },
+        { id: 'spawnTime', title: 'Start Time (UTC)' },
         { id: 'callsign', title: 'Flight' },
+        { id: 'wakeCategory', title: 'Wake' },
         { id: 'type', title: 'Type' },
+        { id: 'origin', title: 'Origin' },
+        { id: 'dest', title: 'Dest' },
+        { id: 'gate', title: 'Gate' },
         { id: 'squawk', title: 'Squawk' },
-        { id: 'state', title: 'Final Phase' },
-        { id: 'actionTime', title: 'Action Time' },
+        { id: 'state', title: 'Phase' },
+        { id: 'status', title: 'Outcome / Status' },
+        { id: 'actionTime', title: 'Action Time (UTC)' },
         { id: 'altitude', title: 'Altitude (ft)' },
         { id: 'speed', title: 'Speed (kts)' },
         { id: 'fuel', title: 'Fuel (s)' },
@@ -74,224 +98,218 @@ app.get('/export', (req, res) => {
     allFlights.forEach(ac => {
         const values = columns.map(col => {
             let val = ac[col.id];
-
-            // Format Dates
             if (['spawnTime', 'actionTime'].includes(col.id)) {
-                if (val) {
-                    val = new Date(val).toISOString(); // ISO for better Excel parsing
-                } else {
-                    val = '-';
-                }
+                val = val ? new Date(val).toISOString() : '-';
+            } else if (typeof val === 'number' && ['speed', 'heading', 'altitude', 'fuel'].includes(col.id)) {
+                val = Math.round(val);
             }
-
-            // Format numbers
-            if (typeof val === 'number') {
-                if (['speed', 'heading', 'altitude', 'fuel'].includes(col.id)) {
-                    val = Math.round(val);
-                }
-            }
-
             return csvCell(val);
         });
         csvRows.push(values.join(','));
     });
 
-    const csvString = csvRows.join('\n');
-    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="atc_full_report.csv"');
-    res.send(csvString);
+    res.send(csvRows.join('\n'));
 });
+
+const formatUtcTime = (d) => {
+    if (!d) return '-';
+    return new Date(d).toISOString().slice(11, 19); // HH:MM:SS UTC
+};
 
 app.get('/export/pdf', (req, res) => {
     const PDFDocument = require('pdfkit');
-    // Combine Active and Completed flights
     const active = Array.from(game.aircrafts.values());
     const completed = game.completedFlights || [];
     const allFlights = [...active, ...completed];
+    allFlights.sort((a, b) => new Date(b.spawnTime) - new Date(a.spawnTime));
 
-    allFlights.sort((a, b) => b.spawnTime - a.spawnTime);
-
-    // Calculate stats
     const totalFlights = allFlights.length;
     const totalArrivals = allFlights.filter(a => a.type === 'ARRIVAL').length;
     const totalDepartures = allFlights.filter(a => a.type === 'DEPARTURE').length;
+    const totalCrashed = allFlights.filter(a => a.status === 'CRASHED').length;
 
-    const doc = new PDFDocument({ layout: 'landscape', margin: 50, bufferPages: true });
+    const doc = new PDFDocument({ layout: 'landscape', margin: 40, bufferPages: true });
+    let closed = false;
+    res.on('close', () => { closed = true; });
+    doc.on('error', (err) => {
+        console.error('PDF generation error:', err);
+        if (!res.headersSent) res.status(500).end('PDF generation failed');
+    });
+
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'attachment; filename="atc_full_report.pdf"');
     doc.pipe(res);
 
     // Corporate Header
-    doc.font('Helvetica-Bold').fontSize(24).fillColor('#1e293b').text('ATC SIMULATOR COMMAND CENTER', { align: 'center' });
-    doc.fontSize(14).fillColor('#64748b').text('OFFICIAL LOG REPORT', { align: 'center' });
+    doc.font('Helvetica-Bold').fontSize(22).fillColor('#0f172a').text('ATC SIMULATOR COMMAND CENTER', { align: 'center' });
+    doc.fontSize(11).fillColor('#64748b').text('OFFICIAL OPERATIONS LOG REPORT (UTC)', { align: 'center' });
     doc.moveDown(0.5);
-
-    // Line separator
-    doc.moveTo(50, doc.y).lineTo(742, doc.y).strokeColor('#cbd5e1').lineWidth(2).stroke();
-    doc.moveDown();
+    doc.moveTo(40, doc.y).lineTo(752, doc.y).strokeColor('#cbd5e1').lineWidth(1.5).stroke();
+    doc.moveDown(0.8);
 
     // Summary Box
-    doc.rect(50, doc.y, 692, 40).fillAndStroke('#f8fafc', '#e2e8f0');
-    doc.fillColor('#334155').fontSize(11).font('Helvetica-Bold');
-    const boxY = doc.y + 14;
-    doc.text(`Total Flights: ${totalFlights}`, 70, boxY);
-    doc.font('Helvetica').text(`Active: ${active.length}  |  Completed: ${completed.length}`, 220, boxY);
-    doc.text(`Arrivals: ${totalArrivals}  |  Departures: ${totalDepartures}`, 420, boxY);
-    const dateStr = new Date().toLocaleString();
-    doc.text(`Generated: ${dateStr}`, 600, boxY);
-    doc.moveDown(3);
+    const summaryTop = doc.y;
+    doc.rect(40, summaryTop, 712, 38).fillAndStroke('#f8fafc', '#e2e8f0');
+    const boxY = summaryTop + 13;
+    doc.fillColor('#1e293b').fontSize(10).font('Helvetica-Bold');
+    doc.text(`Total: ${totalFlights}`, 56, boxY);
+    doc.font('Helvetica').text(`Active: ${active.length}  |  Completed: ${completed.length}`, 150, boxY);
+    doc.text(`Arrivals: ${totalArrivals}  |  Departures: ${totalDepartures}`, 330, boxY);
+    if (totalCrashed > 0) doc.fillColor('#dc2626').font('Helvetica-Bold').text(`Incidents: ${totalCrashed}`, 510, boxY);
+    doc.fillColor('#475569').font('Helvetica').text(`Generated: ${new Date().toISOString().replace('T', ' ').slice(0, 19)}Z`, 585, boxY);
+    doc.y = summaryTop + 50;
 
-    // Table Setup
     let y = doc.y;
 
-    // Columns
     const cols = {
-        time: 60,
-        callsign: 130,
-        squawk: 200,
-        type: 260,
-        state: 340,
-        alt: 430,
-        spd: 500,
-        fuel: 560,
+        time: 48,
+        callsign: 112,
+        route: 174,
+        squawk: 244,
+        type: 294,
+        status: 356,
+        alt: 462,
+        spd: 518,
+        fuel: 568,
         rwy: 620,
-        action: 680
+        action: 668
     };
 
     const drawHeader = (startY) => {
-        doc.rect(50, startY, 692, 25).fill('#0f172a');
-        doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(10);
+        doc.rect(40, startY, 712, 24).fill('#0f172a');
+        doc.fillColor('#ffffff').font('Helvetica-Bold').fontSize(9);
         const textY = startY + 8;
-        doc.text('Start Time', cols.time, textY);
+        doc.text('Start (Z)', cols.time, textY);
         doc.text('Flight', cols.callsign, textY);
+        doc.text('Route', cols.route, textY);
         doc.text('Squawk', cols.squawk, textY);
         doc.text('Type', cols.type, textY);
-        doc.text('Status', cols.state, textY);
+        doc.text('Outcome / Status', cols.status, textY);
         doc.text('Alt (ft)', cols.alt, textY);
-        doc.text('Spd (kts)', cols.spd, textY);
+        doc.text('Spd (kt)', cols.spd, textY);
         doc.text('Fuel (s)', cols.fuel, textY);
         doc.text('Rwy', cols.rwy, textY);
-        doc.text('Action Time', cols.action, textY);
+        doc.text('Action (Z)', cols.action, textY);
     };
 
     drawHeader(y);
-    y += 25;
+    y += 24;
 
-    // Table Rows
-    doc.font('Helvetica').fontSize(9);
+    doc.font('Helvetica').fontSize(8.5);
 
     allFlights.forEach((ac, index) => {
-        // Page break logic
-        if (y > 500) {
-            doc.addPage({ layout: 'landscape', margin: 50 });
-            y = 50;
+        if (closed) return;
+        if (y > 515) {
+            doc.addPage({ layout: 'landscape', margin: 40 });
+            y = 44;
             drawHeader(y);
-            y += 25;
-            doc.font('Helvetica').fontSize(9);
+            y += 24;
+            doc.font('Helvetica').fontSize(8.5);
         }
 
-        // Zebra striping
-        if (index % 2 === 0) {
-            doc.rect(50, y, 692, 20).fill('#f8fafc');
-        } else {
-            doc.rect(50, y, 692, 20).fill('#ffffff');
-        }
-
+        doc.rect(40, y, 712, 19).fill(index % 2 === 0 ? '#f8fafc' : '#ffffff');
         const textY = y + 5;
 
-        const spawnTime = ac.spawnTime ? new Date(ac.spawnTime).toLocaleTimeString() : '-';
-        const actionTime = ac.actionTime ? new Date(ac.actionTime).toLocaleTimeString() : '-';
+        doc.fillColor('#64748b').font('Helvetica').text(formatUtcTime(ac.spawnTime), cols.time, textY);
 
-        doc.fillColor('#64748b').font('Helvetica');
-        doc.text(spawnTime, cols.time, textY);
+        const isIncident = ac.emergency || ac.status === 'CRASHED';
+        doc.fillColor(isIncident ? '#dc2626' : '#0f172a').font('Helvetica-Bold');
+        doc.text(`${ac.callsign} (${ac.wakeCategory || 'M'})`, cols.callsign, textY);
 
-        // Emphasize emergency
-        if (ac.emergency || ac.status === 'CRASHED') {
-            doc.fillColor('#dc2626').font('Helvetica-Bold');
-        } else {
-            doc.fillColor('#0f172a').font('Helvetica-Bold');
-        }
-        doc.text(ac.callsign, cols.callsign, textY);
+        doc.fillColor('#475569').font('Helvetica').text(`${ac.origin || '-'}>${ac.dest || '-'}`, cols.route, textY);
+        doc.fillColor('#64748b').text(ac.squawk || '-', cols.squawk, textY);
+        doc.fillColor('#334155').text(ac.type === 'ARRIVAL' ? 'ARR' : 'DEP', cols.type, textY);
 
-        doc.fillColor('#64748b').font('Helvetica');
-        doc.text(ac.squawk || '-', cols.squawk, textY);
-
-        doc.fillColor('#334155');
-        doc.text(ac.type, cols.type, textY);
-
-        // Color code status
-        if (ac.state === 'FINISHED') doc.fillColor('#10b981').font('Helvetica-Bold');
+        // Status color check — CRASHED/DIVERTED MUST take precedence over FINISHED
+        if (ac.status === 'CRASHED') doc.fillColor('#dc2626').font('Helvetica-Bold');
+        else if (ac.status === 'DIVERTED/LOST') doc.fillColor('#d97706').font('Helvetica-Bold');
+        else if (ac.state === 'FINISHED') doc.fillColor('#059669').font('Helvetica-Bold');
         else doc.fillColor('#0284c7').font('Helvetica-Bold');
-        doc.text(ac.status || ac.state, cols.state, textY);
+        doc.text(ac.status || ac.state, cols.status, textY, { width: 100, ellipsis: true });
 
         doc.fillColor('#475569').font('Helvetica');
         doc.text(Math.round(ac.altitude || 0).toString(), cols.alt, textY);
         doc.text(Math.round(ac.speed || 0).toString(), cols.spd, textY);
 
-        if (ac.fuel < 100) doc.fillColor('#dc2626').font('Helvetica-Bold');
-        else doc.fillColor('#475569').font('Helvetica');
+        const criticalFuel = (ac.fuel || 0) < 60;
+        doc.fillColor(criticalFuel ? '#dc2626' : '#475569').font(criticalFuel ? 'Helvetica-Bold' : 'Helvetica');
         doc.text(Math.round(ac.fuel || 0).toString(), cols.fuel, textY);
 
-        doc.fillColor('#334155').font('Helvetica');
-        doc.text(ac.targetRunway || '-', cols.rwy, textY);
+        doc.fillColor('#334155').font('Helvetica').text(ac.targetRunway || '-', cols.rwy, textY);
+        doc.fillColor('#64748b').text(formatUtcTime(ac.actionTime), cols.action, textY);
 
-        doc.fillColor('#94a3b8');
-        doc.text(actionTime, cols.action, textY);
-
-        y += 20;
+        y += 19;
     });
 
-    // Add footers with page numbers
     const range = doc.bufferedPageRange();
     for (let i = range.start; i < range.start + range.count; i++) {
         doc.switchToPage(i);
-        doc.rect(50, 560, 692, 1).fill('#e2e8f0');
+        doc.rect(40, 560, 712, 1).fill('#e2e8f0');
         doc.font('Helvetica').fontSize(8).fillColor('#94a3b8');
-        doc.text(`Page ${i + 1} of ${range.count}`, 50, 570, { align: 'center' });
+        doc.text(`Page ${i + 1} of ${range.count} • ATC Simulator Operations Report`, 40, 570, { align: 'center' });
     }
 
     doc.end();
 });
 
 const server = http.createServer(app);
-const io = new Server(server, {
-    cors: {
-        origin: "*", // Allow all origins for dev
-        methods: ["GET", "POST"]
-    }
-});
+const io = new Server(server, { cors: corsOptions });
 
 const PORT = process.env.PORT || 3001;
-
-// Initialize the Game Server
 const game = new GameServer(io);
-
-// Start the simulation loop
 game.start();
 
-// Middleware for Socket Authentication
+// Role-based Socket Authentication
 io.use((socket, next) => {
-    const token = socket.handshake.auth.token;
-    if (token === 'GUEST' || TOKENS.has(token)) {
-        next();
-    } else {
-        next(new Error("Unauthorized"));
+    const token = socket.handshake.auth?.token;
+    if (token === 'GUEST') {
+        socket.data.role = 'GUEST';
+        return next();
     }
+    if (TOKENS.has(token)) {
+        socket.data.role = 'CONTROLLER';
+        return next();
+    }
+    return next(new Error('Unauthorized'));
 });
 
 io.on('connection', (socket) => {
-    console.log('Client connected:', socket.id);
+    console.log(`Client connected: ${socket.id} (${socket.data.role})`);
 
-    // Send initial state
+    // Send initial state + log history once (subsequent logs stream incrementally via 'log')
     socket.emit('gameState', game.getState());
+    socket.emit('initialLogs', game.logs);
 
-    // Handle Client Events
+    // Per-socket command rate limiter (max 25 commands / sec)
+    let cmdCount = 0;
+    let cmdWindowStart = Date.now();
+
     socket.on('command', (data) => {
-        game.handleCommand(data);
+        if (socket.data.role !== 'CONTROLLER') {
+            socket.emit('commandError', { message: 'Read-only guest sessions cannot issue ATC commands.' });
+            return;
+        }
+        const now = Date.now();
+        if (now - cmdWindowStart > 1000) {
+            cmdWindowStart = now;
+            cmdCount = 0;
+        }
+        cmdCount += 1;
+        if (cmdCount > 25) {
+            socket.emit('commandError', { message: 'Command rate limit exceeded. Slow down.' });
+            return;
+        }
+
+        const result = game.handleCommand(data);
+        if (result && !result.ok && result.error) {
+            socket.emit('commandError', { message: result.error });
+        }
     });
 
     socket.on('disconnect', () => {
-        console.log('Client disconnected:', socket.id);
+        console.log(`Client disconnected: ${socket.id}`);
     });
 });
 
@@ -303,7 +321,6 @@ if (hasDist) {
     app.use(express.static(distPath));
 }
 
-// Catch-all route to serve the React app
 app.use((req, res) => {
     if (hasDist) {
         return res.sendFile(path.join(distPath, 'index.html'));
@@ -314,6 +331,10 @@ app.use((req, res) => {
     });
 });
 
-server.listen(PORT, () => {
-    console.log(`ATC Server running on port ${PORT}`);
-});
+if (require.main === module) {
+    server.listen(PORT, () => {
+        console.log(`ATC Server running on port ${PORT}`);
+    });
+}
+
+module.exports = { app, server, io, game, issueToken, csvCell };

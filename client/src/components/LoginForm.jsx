@@ -4,23 +4,49 @@ import { PlaneTakeoff, ShieldAlert, Activity, CloudLightning, AlertCircle, Monit
 const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
-    const [serverOnline, setServerOnline] = useState(null);
+    const [serverState, setServerState] = useState('probing'); // 'probing' | 'waking' | 'online' | 'offline'
     const [activeFlights, setActiveFlights] = useState(null);
 
+    // Cold-start resilient health probe (retries with backoff for sleeping cloud dynos)
     useEffect(() => {
-        const controller = new AbortController();
-        fetch((import.meta.env.VITE_API_URL || '') + '/health', { signal: controller.signal })
-            .then(async (res) => {
-                setServerOnline(res.ok);
+        let cancelled = false;
+        let timer = null;
+        let attempt = 0;
+        const delays = [3000, 6000, 10000, 10000];
+
+        const probe = async () => {
+            try {
+                const controller = new AbortController();
+                const timeout = setTimeout(() => controller.abort(), 5000);
+                const res = await fetch((import.meta.env.VITE_API_URL || '') + '/health', { signal: controller.signal });
+                clearTimeout(timeout);
+                if (cancelled) return;
                 if (res.ok) {
                     const data = await res.json().catch(() => null);
+                    setServerState('online');
                     if (data && typeof data.activeAircrafts === 'number') {
                         setActiveFlights(data.activeAircrafts);
                     }
+                    return;
                 }
-            })
-            .catch(() => setServerOnline(false));
-        return () => controller.abort();
+            } catch {
+                // Retry below
+            }
+            if (cancelled) return;
+            if (attempt < delays.length) {
+                setServerState('waking');
+                timer = setTimeout(probe, delays[attempt]);
+                attempt += 1;
+            } else {
+                setServerState('offline');
+            }
+        };
+
+        probe();
+        return () => {
+            cancelled = true;
+            if (timer) clearTimeout(timer);
+        };
     }, []);
 
     const handleStart = async () => {
@@ -42,26 +68,44 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
             }
         } catch (err) {
             console.error('Connection error:', err);
-            setError('Unable to reach ATC Command Server. Ensure backend is running on port 3001.');
+            const isLocal = typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname);
+            setError(
+                isLocal
+                    ? 'Unable to reach the local ATC server. Verify the backend server is running and try again.'
+                    : 'Simulation server is temporarily unavailable or waking up. Please wait a few seconds and retry.'
+            );
         } finally {
             setLoading(false);
         }
     };
 
+    const statusDot =
+        serverState === 'online'
+            ? 'bg-emerald-500 animate-pulse'
+            : serverState === 'offline'
+            ? 'bg-red-500'
+            : 'bg-amber-400 animate-pulse';
+
+    const statusLabel =
+        serverState === 'online'
+            ? 'Engine Online'
+            : serverState === 'waking'
+            ? 'Waking Server...'
+            : serverState === 'offline'
+            ? 'Engine Offline'
+            : 'Connecting...';
+
     return (
         <div className="min-h-screen bg-[#060b14] radar-grid-bg flex flex-col md:flex-row items-center justify-center p-6 lg:p-16 relative overflow-hidden font-sans gap-10 lg:gap-20">
-            {/* Ambient radial glows & subtle radar scope rings */}
             <div className="absolute top-1/4 left-1/5 w-[440px] h-[440px] bg-emerald-900/12 rounded-full blur-3xl pointer-events-none" />
             <div className="absolute bottom-1/4 right-1/5 w-[440px] h-[440px] bg-cyan-900/10 rounded-full blur-3xl pointer-events-none" />
 
-            {/* Subtle concentric tactical rings behind right console */}
             <div className="absolute right-[-140px] top-1/2 -translate-y-1/2 w-[720px] h-[720px] rounded-full border border-emerald-500/[0.06] pointer-events-none hidden md:block" />
             <div className="absolute right-[-30px] top-1/2 -translate-y-1/2 w-[500px] h-[500px] rounded-full border border-dashed border-emerald-500/[0.08] pointer-events-none hidden md:block" />
             <div className="absolute right-[80px] top-1/2 -translate-y-1/2 w-[280px] h-[280px] rounded-full border border-emerald-500/[0.08] pointer-events-none hidden md:block" />
 
-            {/* LEFT SECTION: Brand, Telemetry Status & Capabilities */}
+            {/* LEFT SECTION */}
             <div className="z-10 w-full md:w-1/2 flex flex-col items-start text-left space-y-6 max-w-xl animate-fade-slide">
-                {/* Hero Title & Logo */}
                 <div className="flex items-center gap-4">
                     <div className="relative group shrink-0">
                         <div className="absolute inset-0 bg-emerald-500 blur-xl opacity-20 group-hover:opacity-40 transition-opacity duration-500 rounded-2xl"></div>
@@ -76,12 +120,10 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
                         </h1>
                         <div className="flex flex-wrap items-center gap-2.5 mt-2">
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-900/90 border border-slate-800 text-[10px] font-mono uppercase tracking-widest text-slate-300">
-                                <span className={`w-1.5 h-1.5 rounded-full ${
-                                    serverOnline === true ? 'bg-emerald-500 animate-pulse' : serverOnline === false ? 'bg-red-500' : 'bg-amber-400 animate-pulse'
-                                }`} />
-                                {serverOnline === true ? 'Engine Online' : serverOnline === false ? 'Engine Offline' : 'Connecting...'}
+                                <span className={`w-1.5 h-1.5 rounded-full ${statusDot}`} />
+                                {statusLabel}
                             </span>
-                            {serverOnline === true && activeFlights !== null && (
+                            {serverState === 'online' && activeFlights !== null && (
                                 <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-widest text-emerald-400/80">
                                     <Radio className="w-3 h-3" />
                                     {activeFlights} Active Traffic
@@ -91,12 +133,10 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
                     </div>
                 </div>
 
-                {/* Hero Description */}
                 <p className="text-slate-400 text-sm lg:text-base leading-relaxed font-normal max-w-lg">
                     Step into a real-time Terminal Radar Approach Control center. Manage airspace separation, vector inbound arrivals onto ILS glidescopes, clear departures, and resolve TCAS advisories.
                 </p>
 
-                {/* Feature Cards */}
                 <div className="grid grid-cols-1 gap-3 w-full">
                     <div className="flex items-start gap-3.5 bg-slate-900/45 border border-slate-800/80 hover:border-emerald-500/30 rounded-xl p-3.5 backdrop-blur-sm transition-colors">
                         <div className="bg-emerald-950/70 w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border border-emerald-500/30">
@@ -105,7 +145,7 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
                         <div>
                             <h3 className="text-slate-200 text-sm font-bold leading-snug">60 FPS Interactive Radar Scope</h3>
                             <p className="text-slate-500 text-xs leading-relaxed mt-0.5">
-                                20 Hz server physics extrapolated smoothly at 60 FPS with hover-to-inspect telemetry and click-to-vector headings.
+                                20 Hz server physics extrapolated smoothly at 60 FPS with hover-to-inspect telemetry, wheel zoom/pan, and click-to-vector headings.
                             </p>
                         </div>
                     </div>
@@ -117,7 +157,7 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
                         <div>
                             <h3 className="text-slate-200 text-sm font-bold leading-snug">TCAS II Collision & Runway Mutex</h3>
                             <p className="text-slate-500 text-xs leading-relaxed mt-0.5">
-                                3D spatial separation advisories (TA/RA) paired with strict runway occupancy locks and synthesized audio chimes.
+                                3D spatial & wake-turbulence advisories (TA/RA) paired with strict runway occupancy locks and optional radio voice readbacks.
                             </p>
                         </div>
                     </div>
@@ -129,20 +169,17 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
                         <div>
                             <h3 className="text-slate-200 text-sm font-bold leading-snug">Dynamic Meteorology & Reporting</h3>
                             <p className="text-slate-500 text-xs leading-relaxed mt-0.5">
-                                Live wind drift vectors, convective storm cells, fuel emergency handling, and instant PDF/CSV flight log exports.
+                                Live wind drift, storm turbulence, fuel emergency squawk 7700, and instant UTC PDF/CSV operations reports.
                             </p>
                         </div>
                     </div>
                 </div>
             </div>
 
-            {/* RIGHT SECTION: Access Terminal Console */}
+            {/* RIGHT SECTION */}
             <div className="z-10 w-full md:w-1/2 flex flex-col items-center md:items-end justify-center max-w-[400px] mt-2 md:mt-0 animate-fade-slide">
                 <div className="w-full relative bg-slate-900/75 border border-slate-800/90 p-7 lg:p-8 rounded-2xl backdrop-blur-xl shadow-[0_20px_60px_rgba(0,0,0,0.65)] flex flex-col gap-5 overflow-hidden">
-                    {/* Top hairline glow accent */}
                     <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-emerald-400/60 to-transparent" />
-
-                    {/* Corner tactical ticks */}
                     <div className="absolute top-2.5 left-2.5 w-2.5 h-2.5 border-t border-l border-emerald-500/40 rounded-tl-sm" />
                     <div className="absolute top-2.5 right-2.5 w-2.5 h-2.5 border-t border-r border-emerald-500/40 rounded-tr-sm" />
                     <div className="absolute bottom-2.5 left-2.5 w-2.5 h-2.5 border-b border-l border-slate-700/70 rounded-bl-sm" />
@@ -163,7 +200,6 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
                         </div>
                     )}
 
-                    {/* Primary Controller Mode */}
                     <button
                         onClick={handleStart}
                         disabled={loading}
@@ -188,7 +224,6 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
                         <div className="flex-grow border-t border-slate-800"></div>
                     </div>
 
-                    {/* Guest Passenger FIDS Mode */}
                     <button
                         onClick={onGuestLogin}
                         className="group w-full px-5 py-3.5 bg-slate-950/80 hover:bg-slate-800/80 text-slate-200 rounded-xl border border-slate-800 hover:border-slate-600 transition-all flex items-center justify-between gap-3 transform hover:-translate-y-0.5"
@@ -206,7 +241,6 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
                         </div>
                     </button>
 
-                    {/* Footer status */}
                     <div className="pt-2 border-t border-slate-800/70 flex items-center justify-between text-[10px] font-mono text-slate-500 uppercase tracking-wider">
                         <span>RWY 09L / 27R</span>
                         <span>20 Hz Physics</span>

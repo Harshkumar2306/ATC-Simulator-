@@ -175,7 +175,7 @@ describe('GameServer Integration Tests', () => {
         expect(gameServer.runways.get('09L').status).toBe('FREE');
     });
 
-    test('Regression: landed aircraft taxis to the gate and finishes without dangling timers', () => {
+    test('Regression: landed aircraft holds runway during rollout, vacates cleanly, and finishes', () => {
         const arrival = gameServer.spawnAircraft('ARRIVAL');
         arrival.land('09L');
 
@@ -187,16 +187,78 @@ describe('GameServer Integration Tests', () => {
         arrival.update(0.05);
 
         expect(arrival.state).toBe('TAXIING');
-        expect(gameServer.runways.get('09L').status).toBe('FREE'); // Released on touchdown
+        expect(arrival.status).toBe('ROLLOUT');
+        expect(gameServer.runways.get('09L').status).toBe('OCCUPIED'); // Held through rollout
 
-        // Simulate 13 seconds on the ground - the safety net must clear it
-        for (let i = 0; i < 260; i++) arrival.update(0.05);
+        // Advance rollout until plane vacates onto taxiway (speed <= 42)
+        for (let i = 0; i < 100; i++) arrival.update(0.05);
+        expect(gameServer.runways.get('09L').status).toBe('FREE'); // Released upon vacating runway
 
+        // Simulate remaining ground time - safety net must finish it cleanly
+        for (let i = 0; i < 200; i++) arrival.update(0.05);
         expect(['PARKED', 'FINISHED']).toContain(arrival.state);
 
-        // If parked at the gate, 5 more seconds clears it
         for (let i = 0; i < 200; i++) arrival.update(0.05);
         expect(arrival.state).toBe('FINISHED');
+    });
+
+    test('Regression: TAKEOFF transitions to controllable AIRBORNE flight above 1500ft', () => {
+        const departure = gameServer.spawnAircraft('DEPARTURE');
+        departure.takeoff('09L');
+        departure.x = departure.targetX;
+        departure.y = departure.targetY;
+        departure.taxiWaypoints = [];
+        departure.setState('TAKEOFF');
+        departure.speed = 180;
+        departure.altitude = 1480;
+        departure.stateTime = 9;
+
+        departure.update(0.1);
+        expect(departure.state).toBe('AIRBORNE');
+        expect(gameServer.runways.get('09L').status).toBe('FREE');
+        expect(departure.setHeading(180)).toBe(true);
+        expect(departure.setAltitude(24000)).toBe(true);
+        expect(departure.setSpeed(280)).toBe(true);
+    });
+
+    test('Regression: declareEmergency sets squawk 7700 without accelerating a LANDING plane to 300kt', () => {
+        const arrival = gameServer.spawnAircraft('ARRIVAL');
+        arrival.land('09L');
+        arrival.speed = 140;
+        arrival.declareEmergency();
+        expect(arrival.emergency).toBe(true);
+        expect(arrival.squawk).toBe('7700');
+        expect(arrival.speed).toBe(140); // Must stay safe on approach
+
+        const cruise = gameServer.spawnAircraft('ARRIVAL');
+        cruise.speed = 240;
+        cruise.declareEmergency();
+        expect(cruise.speed).toBe(300); // Expedite when still airborne
+    });
+
+    test('Unit: aircraft generate valid 4-digit octal squawks and recycle gate bays', () => {
+        const departures = [];
+        for (let i = 0; i < 6; i++) {
+            const dep = gameServer.spawnAircraft('DEPARTURE');
+            expect(/^[0-7]{4}$/.test(dep.squawk)).toBe(true);
+            departures.push(dep);
+        }
+        // Release the first gate bay and confirm a new aircraft reuses the freed bay
+        const freedX = departures[0].gateX;
+        departures[0].releaseGate();
+        const replacement = gameServer.spawnAircraft('DEPARTURE');
+        expect(replacement.gateX).toBe(freedX);
+    });
+
+    test('Integration: gameState omits bloated logs array and CLEAR_LOGS emits logsCleared', () => {
+        gameServer.log('Test entry', 'INFO');
+        const state = gameServer.getState();
+        expect(state.logs).toBeUndefined();
+        expect(Array.isArray(state.recentCompleted)).toBe(true);
+
+        gameServer.handleCommand({ type: 'CLEAR_LOGS' });
+        expect(gameServer.logs.length).toBe(0);
+        expect(ioMock.emit).toHaveBeenCalledWith('logsCleared');
     });
 
     test('Unit: setHeading normalizes and setAltitude clamps invalid input', () => {

@@ -6,6 +6,7 @@ const RunwayStatus = ({ runways = [], aircrafts = [], weather = null, onCommand,
     const windText = weather
         ? `${weather.windHeading.toString().padStart(3, '0')}/${weather.windSpeed}kt • ${weather.condition || 'VFR'}`
         : 'CALM • VFR';
+    const recRunway = weather?.recommendedRunway;
 
     return (
         <div className="bg-slate-900/65 backdrop-blur-md border border-slate-800/60 rounded-xl px-2.5 py-2 flex flex-col gap-1.5 shadow-xl">
@@ -20,12 +21,17 @@ const RunwayStatus = ({ runways = [], aircrafts = [], weather = null, onCommand,
                     const occupantName = occupant ? occupant.callsign : rw.occupiedBy;
                     const isMaint = rw.status === 'MAINTENANCE';
                     const isOccupied = rw.status === 'OCCUPIED';
+                    const isRec = !isMaint && recRunway === rw.id;
 
                     return (
                         <div
                             key={rw.id}
                             onClick={() => occupant && onSelectAircraft?.(occupant.id)}
-                            title={occupant ? `${occupantName} (${occupant.status || occupant.state})` : `${rw.id} ${rw.status}`}
+                            title={
+                                occupant
+                                    ? `${occupantName} (${occupant.status || occupant.state})`
+                                    : `${rw.id} ${rw.status}${isRec ? ' • Favored by wind' : ''}`
+                            }
                             className={`px-2 py-1 rounded-md border flex items-center justify-between gap-1 transition-all ${
                                 occupant ? 'cursor-pointer' : ''
                             } ${
@@ -36,7 +42,15 @@ const RunwayStatus = ({ runways = [], aircrafts = [], weather = null, onCommand,
                                     : 'bg-slate-800/40 border-slate-700/60 hover:border-slate-500'
                             }`}
                         >
-                            <span className="text-xs font-mono font-bold text-white leading-none">{rw.id}</span>
+                            <div className="flex items-center gap-1">
+                                <span className="text-xs font-mono font-bold text-white leading-none">{rw.id}</span>
+                                {isRec && (
+                                    <span
+                                        className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"
+                                        title="Headwind-favored runway"
+                                    />
+                                )}
+                            </div>
 
                             <div className="flex items-center gap-1 min-w-0">
                                 <span className={`text-[9px] font-mono font-bold uppercase leading-none truncate ${
@@ -52,6 +66,7 @@ const RunwayStatus = ({ runways = [], aircrafts = [], weather = null, onCommand,
                                 {onCommand && (
                                     <button
                                         disabled={isOccupied}
+                                        aria-label={isMaint ? `Reopen runway ${rw.id}` : `Close runway ${rw.id} for maintenance`}
                                         onClick={(e) => {
                                             e.stopPropagation();
                                             sound.playClick();

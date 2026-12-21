@@ -16,24 +16,26 @@ class ConflictDetector {
                 const a2 = aircrafts[j];
 
                 // Only check airborne/landing/takeoff aircraft
-                if (a1.state === 'PARKED' || a1.state === 'FINISHED' || a1.state === 'TAXIING') continue;
-                if (a2.state === 'PARKED' || a2.state === 'FINISHED' || a2.state === 'TAXIING') continue;
+                if (a1.state === 'PARKED' || a1.state === 'FINISHED' || a1.state === 'TAXIING' || a1.state === 'TAXI_OUT') continue;
+                if (a2.state === 'PARKED' || a2.state === 'FINISHED' || a2.state === 'TAXIING' || a2.state === 'TAXI_OUT') continue;
 
-                // 2D distance
-                const dist = Math.sqrt(Math.pow(a1.x - a2.x, 2) + Math.pow(a1.y - a2.y, 2));
-                // Altitude difference
+                const dist = Math.hypot(a1.x - a2.x, a1.y - a2.y);
                 const altDiff = Math.abs(a1.altitude - a2.altitude);
 
-                // If altitude separation is sufficient, no conflict
                 if (altDiff >= this.verticalMinima) continue;
 
+                // Wake turbulence adds 2 units to TA caution radius when a Heavy mixes with a Light/Medium
+                const hasWakePair = (a1.wakeCategory === 'H' && a2.wakeCategory !== 'H') ||
+                    (a2.wakeCategory === 'H' && a1.wakeCategory !== 'H');
+                const effectiveTA = hasWakePair ? this.taThreshold + 2 : this.taThreshold;
+
                 if (dist < this.raThreshold) {
-                    conflicts.push({ a1: a1.id, a2: a2.id, dist, altDiff, type: 'RA' }); // Resolution Advisory (Critical)
-                    if (Math.random() < 0.05) { // Log occasionally to avoid spam
+                    conflicts.push({ a1: a1.id, a2: a2.id, dist, altDiff, type: 'RA', wake: hasWakePair });
+                    if (Math.random() < 0.05) {
                         this.gameServer.log(`TCAS RA: ${a1.callsign} & ${a2.callsign} - COLLISION IMMINENT!`, 'CRITICAL');
                     }
-                } else if (dist < this.taThreshold) {
-                    conflicts.push({ a1: a1.id, a2: a2.id, dist, altDiff, type: 'TA' }); // Traffic Advisory (Warning)
+                } else if (dist < effectiveTA) {
+                    conflicts.push({ a1: a1.id, a2: a2.id, dist, altDiff, type: 'TA', wake: hasWakePair });
                 }
             }
         }

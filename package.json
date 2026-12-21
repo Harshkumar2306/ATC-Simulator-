@@ -5,7 +5,9 @@
   "scripts": {
     "postinstall": "cd server && npm install && cd ../client && npm install",
     "build": "cd client && npm run build",
-    "start": "cd server && node index.js"
+    "start": "cd server && node index.js",
+    "test": "cd server && npm test",
+    "lint": "cd client && npm run lint"
   },
   "author": "",
   "license": "ISC"

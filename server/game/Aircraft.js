@@ -1,3 +1,10 @@
+const AIRLINES = ['AA', 'UA', 'DL', 'BA', 'LH', 'AF', 'EK', 'SQ'];
+const AIRPORTS = ['JFK', 'LAX', 'ORD', 'LHR', 'CDG', 'FRA', 'DXB', 'SIN', 'HND', 'SFO', 'AMS', 'YYZ'];
+const HOME_AIRPORT = 'ATC';
+const GATE_BAYS = [-7.5, -4.5, -1.5, 1.5, 4.5, 7.5];
+const LOW_FUEL_SEC = 120;
+const CRITICAL_FUEL_SEC = 60;
+
 class Aircraft {
     constructor(id, type, gameServer) {
         this.id = id;
@@ -5,15 +12,19 @@ class Aircraft {
         this.gameServer = gameServer;
 
         // Timestamps
-        this.spawnTime = new Date(); // When it appeared/scheduled
-        this.actionTime = null;      // When it took off or landed
+        this.spawnTime = new Date();
+        this.actionTime = null;
 
-        // Random flight info
+        // Unique flight identity & route metadata
         this.callsign = this.generateCallsign();
+        this.squawk = this.generateOctalSquawk();
+        const remote = AIRPORTS[Math.floor(Math.random() * AIRPORTS.length)];
+        this.origin = type === 'ARRIVAL' ? remote : HOME_AIRPORT;
+        this.dest = type === 'ARRIVAL' ? HOME_AIRPORT : remote;
 
         // Initial State
         this.state = type === 'ARRIVAL' ? 'AIRBORNE' : 'PARKED';
-        this.stateTime = 0; // Seconds spent in the current state (replaces fragile setTimeout logic)
+        this.stateTime = 0;
         this.emergency = false;
 
         const wcs = ['L', 'M', 'H']; // Light, Medium, Heavy
@@ -27,7 +38,7 @@ class Aircraft {
         this.heading = 0;
 
         this.targetRunway = null;
-        this.runwayReleased = true; // True while this aircraft holds no runway lock
+        this.runwayReleased = true;
         this.runwayHeading = 0;
         this.targetHeading = null;
         this.targetAltitude = null;
@@ -37,16 +48,25 @@ class Aircraft {
         this.approachX = null;
         this.approachY = null;
         this.landingPhase = null;
+        this.taxiWaypoints = [];
         this.status = type === 'ARRIVAL' ? 'INBOUND' : 'BOARDING';
-        this.squawk = Math.floor(Math.random() * 7000 + 1000).toString(); // Generates 1000-7999
-        this.fuelMax = type === 'ARRIVAL' ? 300 : 800; // 5 mins for arrivals, 13 mins for departures
+
+        this.fuelMax = type === 'ARRIVAL' ? 300 : 800;
         this.fuel = this.fuelMax;
 
-        this.gateX = ((Math.random() - 0.5) * 12);
-        this.gateY = 3;
-        if (this.gameServer && typeof this.gameServer.allocateGateX === 'function') {
-            this.gateX = this.gameServer.allocateGateX();
+        // Allocate terminal gate bay (prevents overlapping parked departures)
+        if (this.gameServer && typeof this.gameServer.allocateGate === 'function') {
+            const slot = this.gameServer.allocateGate(this.id);
+            this.gateIndex = slot.index;
+            this.gateX = slot.x;
+            this.gate = slot.label;
+        } else {
+            this.gateIndex = 0;
+            this.gateX = GATE_BAYS[0];
+            this.gate = 'A1';
         }
+        this.gateY = 3;
+
         // Staggered wide outer holding radius (28–36nm) so planes don't pile up over runways
         this.holdRadius = 56 + Math.floor(Math.random() * 4) * 5;
 
@@ -54,30 +74,54 @@ class Aircraft {
     }
 
     generateCallsign() {
-        const airlines = ['AA', 'UA', 'DL', 'BA', 'LH', 'AF', 'EK', 'SQ'];
-        const airline = airlines[Math.floor(Math.random() * airlines.length)];
-        const number = Math.floor(Math.random() * 9000) + 1000;
-        return `${airline}${number}`;
+        const used = new Set();
+        if (this.gameServer && this.gameServer.aircrafts) {
+            this.gameServer.aircrafts.forEach(a => used.add(a.callsign));
+        }
+        for (let attempt = 0; attempt < 25; attempt++) {
+            const airline = AIRLINES[Math.floor(Math.random() * AIRLINES.length)];
+            const number = Math.floor(Math.random() * 9000) + 1000;
+            const cs = `${airline}${number}`;
+            if (!used.has(cs)) return cs;
+        }
+        return `AA${Math.floor(Math.random() * 9000) + 1000}`;
+    }
+
+    generateOctalSquawk() {
+        const used = new Set(['7700', '7600', '7500', '1200']);
+        if (this.gameServer && this.gameServer.aircrafts) {
+            this.gameServer.aircrafts.forEach(a => used.add(a.squawk));
+        }
+        for (let attempt = 0; attempt < 30; attempt++) {
+            let code = '';
+            for (let d = 0; d < 4; d++) {
+                code += Math.floor(Math.random() * 8).toString();
+            }
+            if (code !== '0000' && !used.has(code)) return code;
+        }
+        return '4321';
+    }
+
+    getApproachSpeed() {
+        if (this.wakeCategory === 'H') return 148;
+        if (this.wakeCategory === 'L') return 122;
+        return 135;
     }
 
     initializePosition() {
         if (this.type === 'ARRIVAL') {
-            // Spawn at edge of "radar" (radius ~90)
             const angle = Math.random() * Math.PI * 2;
             const distance = 90;
             this.x = Math.cos(angle) * distance;
             this.y = Math.sin(angle) * distance;
-            // Varied realistic arrival altitudes (18,000 - 30,000 ft)
             this.altitude = 18000 + Math.floor(Math.random() * 7) * 2000;
-            this.speed = 240 + Math.floor(Math.random() * 4) * 10; // 240-270 knots
+            this.speed = this.wakeCategory === 'H' ? 260 : this.wakeCategory === 'L' ? 230 : 250;
 
-            // Stagger entry heading (±18-28 deg off center) so arrivals don't converge into a tight center crosshair
             const centerHeading = Aircraft.vectorToHeading(-this.x, -this.y);
             const side = Math.random() < 0.5 ? -1 : 1;
             const offset = side * (18 + Math.random() * 10);
             this.heading = Aircraft.normalizeHeading(centerHeading + offset);
         } else {
-            // Parked neatly at central Terminal Gate Apron (y = 3, between 09L at y=-5 and 27R at y=11)
             this.x = this.gateX;
             this.y = this.gateY;
             this.altitude = 0;
@@ -109,7 +153,6 @@ class Aircraft {
         return Aircraft.normalizeHeading(current + Math.sign(diff) * turnRate * dt);
     }
 
-    // Centralized state transition so the in-state timer always resets
     setState(newState) {
         if (this.state !== newState) {
             this.state = newState;
@@ -117,8 +160,6 @@ class Aircraft {
         }
     }
 
-    // Release the runway lock held by this aircraft (idempotent, safe).
-    // Never releases a runway that has since been re-assigned to someone else.
     releaseRunway() {
         if (this.targetRunway && !this.runwayReleased) {
             const rw = this.gameServer.runways.get(this.targetRunway);
@@ -127,14 +168,21 @@ class Aircraft {
         this.runwayReleased = true;
     }
 
+    releaseGate() {
+        if (this.gameServer && typeof this.gameServer.releaseGate === 'function') {
+            this.gameServer.releaseGate(this.id);
+        }
+    }
+
     update(dt) {
         if (this.state === 'FINISHED') return;
 
         this.stateTime += dt;
 
-        // Parked arrivals that reached the gate disappear after 5 seconds
+        // Parked arrivals clear from gate after 5 seconds
         if (this.state === 'PARKED' && this.type === 'ARRIVAL' && this.actionTime && this.stateTime > 5) {
             this.status = 'ARRIVED';
+            this.releaseGate();
             this.setState('FINISHED');
             return;
         }
@@ -142,38 +190,49 @@ class Aircraft {
         if (this.state === 'AIRBORNE' || this.state === 'LANDING' || this.state === 'TAKEOFF' || this.state === 'TAXIING' || this.state === 'TAXI_OUT') {
 
             if (this.state === 'AIRBORNE' || this.state === 'LANDING') {
-                this.fuel -= dt;
-                if (this.fuel < 60 && !this.emergency && this.fuel > 0) {
-                    this.gameServer.log(`BINGO FUEL: ${this.callsign} has critical fuel levels! MAYDAY declared.`, 'CRITICAL');
+                const burnFactor = this.wakeCategory === 'H' ? 1.1 : this.wakeCategory === 'L' ? 0.9 : 1.0;
+                this.fuel -= dt * burnFactor;
+
+                if (this.fuel < CRITICAL_FUEL_SEC && !this.emergency && this.fuel > 0) {
+                    this.gameServer.log(`BINGO FUEL: ${this.callsign} has critical fuel levels! MAYDAY declared (SQ 7700).`, 'CRITICAL');
                     this.declareEmergency();
                 }
 
                 if (this.fuel <= 0) {
-                    this.altitude -= 3000 * dt; // Rapid descent (falling)
+                    this.fuel = 0;
+                    this.altitude -= 3000 * dt;
                     if (this.altitude <= 0) {
                         this.altitude = 0;
                         this.speed = 0;
-                        this.releaseRunway(); // Never leave a runway locked by a crashed plane
+                        this.releaseRunway();
+                        this.releaseGate();
                         this.setState('FINISHED');
                         this.status = 'CRASHED';
                         this.gameServer.log(`CRITICAL: ${this.callsign} HAS CRASHED DUE TO FUEL EXHAUSTION!`, 'CRITICAL');
-                        return; // Stop processing this frame
+                        return;
                     }
                 }
 
-                // Apply Wind Drift
+                // Wind drift & storm turbulence
                 if (this.gameServer && this.gameServer.weather) {
                     const wind = this.gameServer.weather.getWindVector();
-                    this.x += wind.x * dt;
-                    this.y += wind.y * dt;
+                    // Compensate slightly on final approach so planes stay aligned with centerline
+                    const driftScale = this.state === 'LANDING' && this.landingPhase === 'FINAL' ? 0.15 : 1.0;
+                    this.x += wind.x * driftScale * dt;
+                    this.y += wind.y * driftScale * dt;
 
-                    // Check Storms
                     for (const storm of this.gameServer.weather.stormCells) {
                         const dx = this.x - storm.x;
                         const dy = this.y - storm.y;
-                        if (Math.sqrt(dx * dx + dy * dy) < storm.radius) {
+                        if (Math.hypot(dx, dy) < storm.radius) {
+                            // Subtle heading turbulence proportional to storm intensity
+                            if (this.state === 'AIRBORNE') {
+                                this.heading = Aircraft.normalizeHeading(
+                                    this.heading + (Math.random() - 0.5) * storm.intensity * 8 * dt
+                                );
+                            }
                             if (Math.random() < 0.05 * dt && !this.emergency) {
-                                this.gameServer.log(`TURBULENCE ALERT: ${this.callsign} has entered a storm cell!`, 'WARN');
+                                this.gameServer.log(`TURBULENCE ALERT: ${this.callsign} entered ${storm.intensity === 3 ? 'SEVERE' : 'convective'} storm cell!`, 'WARN');
                                 if (storm.intensity === 3 && Math.random() < 0.1) {
                                     this.declareEmergency();
                                     this.gameServer.log(`MAYDAY: ${this.callsign} declaring emergency due to severe weather damage!`, 'CRITICAL');
@@ -186,17 +245,19 @@ class Aircraft {
 
             // Target Heading Adjustment
             if (this.targetHeading !== null && this.state === 'AIRBORNE') {
-                this.heading = Aircraft.turnToward(this.heading, this.targetHeading, 18, dt);
+                const turnRate = this.wakeCategory === 'H' ? 14 : this.wakeCategory === 'L' ? 22 : 18;
+                this.heading = Aircraft.turnToward(this.heading, this.targetHeading, turnRate, dt);
             }
 
             // Target Altitude Adjustment
             if (this.targetAltitude !== null && this.state === 'AIRBORNE' && this.fuel > 0) {
+                const climbRate = this.wakeCategory === 'H' ? 450 : this.wakeCategory === 'L' ? 600 : 520;
                 if (Math.abs(this.altitude - this.targetAltitude) < 50) {
                     this.altitude = this.targetAltitude;
                 } else if (this.altitude < this.targetAltitude) {
-                    this.altitude += 500 * dt;
+                    this.altitude += climbRate * dt;
                 } else {
-                    this.altitude -= 500 * dt;
+                    this.altitude -= climbRate * dt;
                 }
             }
 
@@ -217,19 +278,17 @@ class Aircraft {
             this.x += Math.cos(rad) * moveSpeed * dt;
             this.y += Math.sin(rad) * moveSpeed * dt;
 
-            // Logic for Arrival smooth roaming & wide outer holding pattern if unassigned
+            // Arrival smooth roaming & wide outer holding pattern if unassigned
             if (this.type === 'ARRIVAL' && this.state === 'AIRBORNE' && !this.targetRunway) {
-                const dist = Math.sqrt(this.x * this.x + this.y * this.y);
+                const dist = Math.hypot(this.x, this.y);
                 const holdR = this.holdRadius || 60;
                 if (this.targetHeading === null) {
                     if (dist < holdR) {
-                        // Wide outer sector orbit (~30nm) keeping the airport approach corridor & runways completely clear
                         const radialFromCenter = Aircraft.vectorToHeading(this.x, this.y);
                         const orbitHeading = Aircraft.normalizeHeading(radialFromCenter + 90 + (holdR - dist) * 1.5);
                         this.heading = Aircraft.turnToward(this.heading, orbitHeading, 16, dt);
                         this.status = 'HOLDING';
                     } else if (dist > 88 && dist < 115) {
-                        // Gently steer back toward the outer holding sector
                         const inward = Aircraft.vectorToHeading(-this.x, -this.y);
                         this.heading = Aircraft.turnToward(this.heading, inward, 16, dt);
                     }
@@ -240,47 +299,46 @@ class Aircraft {
             if (this.state === 'LANDING') {
                 const dxRunway = this.targetX - this.x;
                 const dyRunway = this.targetY - this.y;
-                const distToRunway = Math.sqrt(dxRunway * dxRunway + dyRunway * dyRunway);
+                const distToRunway = Math.hypot(dxRunway, dyRunway);
 
                 const angleToRunway = Aircraft.vectorToHeading(dxRunway, dyRunway);
                 let diffRunway = Math.abs(angleToRunway - this.runwayHeading);
                 if (diffRunway > 180) diffRunway = 360 - diffRunway;
                 const passedThreshold = (distToRunway > 0.5 && diffRunway > 90);
+                const finalSpd = this.getApproachSpeed();
 
-                // Two-phase approach: go to approach fix first, then straight in on localizer
                 if (this.landingPhase === 'APPROACH') {
                     this.status = 'ON APPROACH';
-                    if (this.speed > 175) this.speed = Math.max(175, this.speed - 22 * dt);
+                    if (this.speed > 175) this.speed = Math.max(175, this.speed - 25 * dt);
 
-                    // Descend smoothly to intercept altitude (3500ft) before final approach
                     if (this.altitude > 3500) {
-                        this.altitude = Math.max(3500, this.altitude - 1400 * dt);
+                        this.altitude = Math.max(3500, this.altitude - 1600 * dt);
                     }
 
                     const dx = this.approachX - this.x;
                     const dy = this.approachY - this.y;
-                    const distToApproach = Math.sqrt(dx * dx + dy * dy);
+                    const distToApproach = Math.hypot(dx, dy);
 
                     if (distToApproach < 6) {
                         if (this.altitude <= 4200) {
                             this.landingPhase = 'FINAL';
                             this.status = 'FINAL APPROACH';
                         } else {
+                            // Wider descending orbit if cleared from high altitude close-in
+                            this.altitude = Math.max(3500, this.altitude - 1800 * dt);
                             this.heading = Aircraft.normalizeHeading(this.heading + 36 * dt);
                         }
                     } else {
                         const bearingToFix = Aircraft.vectorToHeading(dx, dy);
-                        this.heading = Aircraft.turnToward(this.heading, bearingToFix, 38, dt);
+                        this.heading = Aircraft.turnToward(this.heading, bearingToFix, 40, dt);
                     }
                 } else {
                     this.status = 'FINAL APPROACH';
-                    // Smooth deceleration from 175kt down to 135kt final approach speed
-                    const targetFinalSpd = distToRunway < 10 ? 135 : 160;
+                    const targetFinalSpd = distToRunway < 10 ? finalSpd : Math.max(finalSpd, 160);
                     if (this.speed > targetFinalSpd) {
-                        this.speed = Math.max(targetFinalSpd, this.speed - 18 * dt);
+                        this.speed = Math.max(targetFinalSpd, this.speed - 22 * dt);
                     }
 
-                    // Smooth 3-degree glide slope capture
                     if (passedThreshold) {
                         this.altitude -= 1500 * dt;
                     } else {
@@ -300,95 +358,126 @@ class Aircraft {
                     }
                 }
 
-                // Touchdown logic
+                // Touchdown (keeps runway lock through ROLLOUT until vacating onto taxiway)
                 if ((distToRunway < 2 || passedThreshold) && this.altitude <= 60) {
                     this.altitude = 0;
-                    this.speed = 135; // Realistic touchdown rollout speed along the runway
+                    this.speed = this.getApproachSpeed();
                     this.heading = this.runwayHeading;
                     this.landingPhase = null;
                     this.status = 'ROLLOUT';
+                    const exitX = this.targetRunway === '09L' ? 10 : -10;
+                    this.taxiWaypoints = [
+                        { x: exitX, y: 3 },
+                        { x: this.gateX, y: this.gateY }
+                    ];
                     this.setState('TAXIING');
-                    this.releaseRunway(); // Runway is clear once we are on the ground
-                    this.gameServer.log(`TOUCHDOWN: ${this.callsign} safely landed on RWY ${this.targetRunway}.`, 'INFO');
+                    this.gameServer.log(`TOUCHDOWN: ${this.callsign} on RWY ${this.targetRunway} (rolling out).`, 'INFO');
                 }
             }
 
-            // Taxi In Logic (Arrivals: visible runway rollout down the centerline, then taxi to gate)
+            // Taxi In Logic (Arrivals: hold runway lock during ROLLOUT, release once vacating onto taxiway)
             if (this.state === 'TAXIING') {
-                // Safety net: force finish after ~12 seconds on the ground
                 if (this.stateTime > 12) {
+                    this.releaseRunway();
+                    this.releaseGate();
                     this.status = 'ARRIVED';
                     this.setState('FINISHED');
                     return;
                 }
 
-                // Decelerate along runway centerline before turning off onto taxiway
                 if (this.speed > 42) {
-                    this.speed = Math.max(42, this.speed - 24 * dt);
+                    this.speed = Math.max(42, this.speed - 28 * dt);
                     this.status = 'ROLLOUT';
                 } else {
-                    this.status = 'TAXIING TO GATE';
-                    const dx = this.gateX - this.x;
-                    const dy = this.gateY - this.y;
-                    const distToTerminal = Math.sqrt(dx * dx + dy * dy);
+                    // Aircraft has vacated onto the taxiway — runway is now safe & free
+                    if (!this.runwayReleased) {
+                        this.releaseRunway();
+                        this.gameServer.log(`RWY ${this.targetRunway} vacated by ${this.callsign}.`, 'INFO');
+                    }
 
-                    if (distToTerminal < 1) {
-                        this.x = this.gateX;
-                        this.y = this.gateY;
-                        this.heading = 0;
-                        this.setState('PARKED');
-                        this.speed = 0;
-                        this.status = 'AT GATE';
+                    this.status = 'TAXIING TO GATE';
+                    const wp = this.taxiWaypoints[0] || { x: this.gateX, y: this.gateY };
+                    const dx = wp.x - this.x;
+                    const dy = wp.y - this.y;
+                    const distToWp = Math.hypot(dx, dy);
+
+                    if (distToWp < 1.1) {
+                        if (this.taxiWaypoints.length > 1) {
+                            this.taxiWaypoints.shift();
+                        } else {
+                            this.x = this.gateX;
+                            this.y = this.gateY;
+                            this.heading = 0;
+                            this.setState('PARKED');
+                            this.speed = 0;
+                            this.taxiWaypoints = [];
+                            this.status = 'AT GATE';
+                        }
                     } else {
-                        if (this.speed > 36) this.speed = Math.max(36, this.speed - 12 * dt);
+                        if (this.speed > 38) this.speed = Math.max(38, this.speed - 12 * dt);
                         const bearing = Aircraft.vectorToHeading(dx, dy);
-                        this.heading = Aircraft.turnToward(this.heading, bearing, 95, dt);
+                        this.heading = Aircraft.turnToward(this.heading, bearing, 105, dt);
                     }
                 }
             }
 
-            // Taxi Out Logic (Departures: crisp taxi along taxiway to runway threshold)
+            // Taxi Out Logic (Departures: follow paved taxiway waypoints to threshold)
             if (this.state === 'TAXI_OUT') {
                 this.status = 'TAXIING TO RWY';
-                const dx = this.targetX - this.x;
-                const dy = this.targetY - this.y;
-                const distToRunway = Math.sqrt(dx * dx + dy * dy);
+                const distToThreshold = Math.hypot(this.targetX - this.x, this.targetY - this.y);
+                const wp = this.taxiWaypoints[0] || { x: this.targetX, y: this.targetY };
+                const dx = wp.x - this.x;
+                const dy = wp.y - this.y;
+                const distToWp = Math.hypot(dx, dy);
 
-                if (distToRunway < 1) {
+                if (distToThreshold < 1.1) {
                     this.x = this.targetX;
                     this.y = this.targetY;
+                    this.taxiWaypoints = [];
+                    this.releaseGate();
                     this.setState('TAKEOFF');
                     this.status = 'TAKEOFF ROLL';
                     this.heading = this.runwayHeading;
                     this.speed = 45;
+                } else if (distToWp < 1.1 && this.taxiWaypoints.length > 1) {
+                    this.taxiWaypoints.shift();
                 } else {
                     const bearing = Aircraft.vectorToHeading(dx, dy);
-                    this.heading = Aircraft.turnToward(this.heading, bearing, 110, dt);
+                    this.heading = Aircraft.turnToward(this.heading, bearing, 120, dt);
                 }
             }
 
-            // Takeoff Logic
+            // Takeoff Logic (transitions cleanly to AIRBORNE above 1500ft so controller can vector!)
             if (this.state === 'TAKEOFF') {
-                // Accelerate smoothly down the runway asphalt
-                if (this.speed < 250) this.speed = Math.min(250, this.speed + 30 * dt);
+                const accel = this.wakeCategory === 'H' ? 26 : this.wakeCategory === 'L' ? 34 : 30;
+                if (this.speed < 250) this.speed = Math.min(250, this.speed + accel * dt);
 
-                // Smooth rotation & accelerating climb past Vr (150 kts, roughly halfway down the runway)
                 if (this.speed > 150) {
                     const climbRate = 480 + Math.min(480, (this.speed - 150) * 5);
                     this.altitude += climbRate * dt;
                     this.status = 'CLIMBING';
                 }
 
-                // Release the runway after 8 seconds of rolling (simulation-time based)
+                // Release the runway after 8 seconds of rolling
                 if (this.stateTime > 8) {
                     this.releaseRunway();
                 }
+
+                // Hand over into controllable AIRBORNE flight once safely climbing past 1,500 ft
+                if (this.altitude >= 1500 && this.runwayReleased) {
+                    this.setState('AIRBORNE');
+                    this.status = 'CLIMBING';
+                    this.targetHeading = Aircraft.normalizeHeading(this.heading);
+                    this.targetAltitude = 18000;
+                    this.targetSpeed = 250;
+                }
             }
 
-            // Global Garbage Collection for Out of Bounds (Ghost Planes)
-            const distFromCenter = Math.sqrt(this.x * this.x + this.y * this.y);
+            // Out-of-bounds garbage collection
+            const distFromCenter = Math.hypot(this.x, this.y);
             if (distFromCenter > 120) {
-                this.releaseRunway(); // Never leave a runway locked by a plane that left
+                this.releaseRunway();
+                this.releaseGate();
                 this.setState('FINISHED');
                 if (this.type === 'ARRIVAL') {
                     this.status = 'DIVERTED/LOST';
@@ -403,17 +492,13 @@ class Aircraft {
 
     land(runwayId) {
         if (this.type !== 'ARRIVAL') return false;
-        // Only airborne (or already landing, i.e. runway reassignment) aircraft can land
         if (this.state !== 'AIRBORNE' && this.state !== 'LANDING') return false;
-        // Already cleared for this exact runway - treat as a no-op success
         if (this.state === 'LANDING' && this.targetRunway === runwayId) return true;
 
         const runway = this.gameServer.runways.get(runwayId);
         if (!runway) return false;
 
-        // Release any previously assigned runway first so it can never stay locked
         this.releaseRunway();
-
         if (!runway.occupy(this.id)) return false;
 
         this.runwayReleased = false;
@@ -422,18 +507,17 @@ class Aircraft {
         this.status = 'ON APPROACH';
         this.actionTime = new Date();
 
-        // Set runway threshold, approach fix, and true compass heading (09L=090° at y=-5, 27R=270° at y=11)
         if (runwayId === '09L') {
             this.targetX = -12;
             this.targetY = -5;
             this.runwayHeading = 90;
-            this.approachX = -46; // Approach fix 34 units West of threshold
+            this.approachX = -46;
             this.approachY = -5;
         } else if (runwayId === '27R') {
             this.targetX = 12;
             this.targetY = 11;
             this.runwayHeading = 270;
-            this.approachX = 46; // Approach fix 34 units East of threshold
+            this.approachX = 46;
             this.approachY = 11;
         }
         this.landingPhase = 'APPROACH';
@@ -442,14 +526,12 @@ class Aircraft {
 
     takeoff(runwayId) {
         if (this.type !== 'DEPARTURE') return false;
-        // Only parked aircraft can begin a takeoff sequence
         if (this.state !== 'PARKED') return false;
 
         const runway = this.gameServer.runways.get(runwayId);
         if (!runway) return false;
 
-        this.releaseRunway(); // Safety: an aircraft can never hold two runways
-
+        this.releaseRunway();
         if (!runway.occupy(this.id)) return false;
 
         this.runwayReleased = false;
@@ -458,18 +540,25 @@ class Aircraft {
         this.status = 'TAXIING TO RWY';
         this.actionTime = new Date();
 
-        // Set threshold coordinates to taxi to (09L=090° at y=-5, 27R=270° at y=11)
         if (runwayId === '09L') {
             this.targetX = -12;
             this.targetY = -5;
             this.runwayHeading = 90;
+            this.taxiWaypoints = [
+                { x: -10, y: 3 },
+                { x: -12, y: -5 }
+            ];
         } else if (runwayId === '27R') {
             this.targetX = 12;
             this.targetY = 11;
             this.runwayHeading = 270;
+            this.taxiWaypoints = [
+                { x: 10, y: 3 },
+                { x: 12, y: 11 }
+            ];
         }
 
-        this.speed = 45; // Brisk taxi speed so departure roll starts promptly
+        this.speed = 48;
         return true;
     }
 
@@ -486,8 +575,8 @@ class Aircraft {
         this.approachY = null;
         this.setState('AIRBORNE');
         this.status = 'GO AROUND';
-        this.targetHeading = Aircraft.normalizeHeading(this.heading); // Maintain current heading when holding
-        this.targetAltitude = Math.max(this.altitude, 3000); // Climb (at least) to hold altitude
+        this.targetHeading = Aircraft.normalizeHeading(this.heading);
+        this.targetAltitude = Math.max(this.altitude, 3000);
         return true;
     }
 
@@ -496,6 +585,7 @@ class Aircraft {
         const h = Number(heading);
         if (!Number.isFinite(h)) return false;
         this.targetHeading = Aircraft.normalizeHeading(h);
+        if (this.status === 'HOLDING') this.status = 'VECTORS';
         return true;
     }
 
@@ -503,7 +593,7 @@ class Aircraft {
         if (this.state !== 'AIRBORNE') return false;
         const a = Number(alt);
         if (!Number.isFinite(a)) return false;
-        this.targetAltitude = Math.max(0, Math.min(45000, a)); // Clamp to a sane flight envelope
+        this.targetAltitude = Math.max(0, Math.min(45000, a));
         return true;
     }
 
@@ -511,14 +601,16 @@ class Aircraft {
         if (this.state !== 'AIRBORNE') return false;
         const s = Number(spd);
         if (!Number.isFinite(s)) return false;
-        this.targetSpeed = Math.max(140, Math.min(350, s)); // Clamp to safe jet envelope
+        this.targetSpeed = Math.max(140, Math.min(350, s));
         return true;
     }
 
     declareEmergency() {
         this.emergency = true;
+        this.squawk = '7700';
         this.status = 'MAYDAY';
-        if (this.state === 'AIRBORNE' || this.state === 'LANDING') {
+        // Never force an aircraft on final approach to accelerate to 300 kt
+        if (this.state === 'AIRBORNE') {
             this.speed = Math.max(this.speed, 300);
         }
     }
@@ -528,6 +620,9 @@ class Aircraft {
             id: this.id,
             type: this.type,
             callsign: this.callsign,
+            origin: this.origin,
+            dest: this.dest,
+            gate: this.gate,
             state: this.state,
             status: this.status,
             landingPhase: this.landingPhase,
@@ -554,5 +649,9 @@ class Aircraft {
         };
     }
 }
+
+Aircraft.GATE_BAYS = GATE_BAYS;
+Aircraft.LOW_FUEL_SEC = LOW_FUEL_SEC;
+Aircraft.CRITICAL_FUEL_SEC = CRITICAL_FUEL_SEC;
 
 module.exports = Aircraft;

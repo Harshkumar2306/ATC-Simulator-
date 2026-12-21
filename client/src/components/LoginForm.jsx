@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { PlaneTakeoff, AlertCircle, Monitor, Radio, User } from 'lucide-react';
+import LoginRadarPreview from './LoginRadarPreview';
 
 const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
     const [loading, setLoading] = useState(false);
@@ -9,10 +10,19 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
     const [operatorName, setOperatorName] = useState(() => localStorage.getItem('atc_operator_name') || '');
     const [serverState, setServerState] = useState('probing'); // 'probing' | 'waking' | 'online' | 'offline'
     const [activeFlights, setActiveFlights] = useState(null);
+    const [utcTime, setUtcTime] = useState(() => new Date().toISOString().slice(11, 19));
     const nameInputRef = useRef(null);
 
     const trimmedName = operatorName.trim();
     const isNameValid = trimmedName.length > 0;
+
+    // Live UTC tower clock
+    useEffect(() => {
+        const clock = setInterval(() => {
+            setUtcTime(new Date().toISOString().slice(11, 19));
+        }, 1000);
+        return () => clearInterval(clock);
+    }, []);
 
     // Cold-start resilient health probe (retries with backoff for sleeping cloud dynos)
     useEffect(() => {
@@ -121,109 +131,65 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
             : 'Connecting...';
 
     return (
-        <div className="min-h-screen bg-[#060b14] radar-grid-bg flex flex-col md:flex-row items-center justify-center p-5 sm:p-8 lg:p-14 relative overflow-hidden font-sans gap-6 md:gap-12 lg:gap-20">
-            {/* Ambient glow */}
-            <div className="absolute top-1/4 left-1/5 w-[420px] h-[420px] bg-emerald-900/12 rounded-full blur-3xl pointer-events-none" />
-            <div className="absolute bottom-1/4 right-1/5 w-[420px] h-[420px] bg-cyan-900/10 rounded-full blur-3xl pointer-events-none" />
+        <div className="min-h-screen bg-[#050a12] radar-grid-bg flex flex-col md:flex-row items-center justify-center p-5 sm:p-8 lg:p-14 relative overflow-hidden font-sans gap-6 md:gap-14 lg:gap-24">
+            {/* Ambient atmospheric depth */}
+            <div className="absolute -top-24 left-1/4 w-[480px] h-[480px] bg-emerald-900/15 rounded-full blur-3xl pointer-events-none" />
+            <div className="absolute -bottom-24 right-1/4 w-[480px] h-[480px] bg-cyan-900/12 rounded-full blur-3xl pointer-events-none" />
 
-            {/* Subtle background rings (desktop only) */}
-            <div className="absolute right-[-140px] top-1/2 -translate-y-1/2 w-[720px] h-[720px] rounded-full border border-emerald-500/[0.06] pointer-events-none hidden md:block" />
-            <div className="absolute right-[-30px] top-1/2 -translate-y-1/2 w-[500px] h-[500px] rounded-full border border-dashed border-emerald-500/[0.08] pointer-events-none hidden md:block" />
+            {/* Subtle large orbital background rings (desktop only) */}
+            <div className="absolute right-[-180px] top-1/2 -translate-y-1/2 w-[780px] h-[780px] rounded-full border border-emerald-500/[0.05] pointer-events-none hidden md:block" />
+            <div className="absolute right-[-60px] top-1/2 -translate-y-1/2 w-[540px] h-[540px] rounded-full border border-dashed border-emerald-500/[0.07] pointer-events-none hidden md:block" />
 
-            {/* LEFT SECTION — Compact Brand + Animated Mini Radar on Desktop */}
-            <div className="z-10 w-full md:w-1/2 flex flex-col items-center md:items-start text-center md:text-left space-y-4 md:space-y-6 max-w-md animate-fade-slide">
-                <div className="flex items-center gap-3.5">
-                    <div className="relative group shrink-0">
-                        <div className="absolute inset-0 bg-emerald-500 blur-xl opacity-20 group-hover:opacity-40 transition-opacity duration-500 rounded-2xl" />
-                        <div className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 bg-slate-900/90 border border-slate-700/80 rounded-2xl flex items-center justify-center relative z-10 shadow-2xl overflow-hidden">
-                            <img src="/logo.png" alt="ATC Logo" className="w-full h-full object-cover" />
+            {/* LEFT SECTION — Single-Line Wordmark + Live Interactive Radar Scope (desktop) */}
+            <div className="z-10 w-full md:w-auto flex flex-col items-center space-y-3 md:space-y-6 animate-fade-slide">
+                <div className="flex flex-col items-center text-center gap-2.5">
+                    <div className="flex items-center gap-3.5">
+                        <div className="relative group shrink-0">
+                            <div className="absolute inset-0 bg-emerald-500 blur-lg opacity-25 group-hover:opacity-45 transition-opacity duration-500 rounded-xl" />
+                            <div className="w-11 h-11 sm:w-12 sm:h-12 bg-slate-900/95 border border-emerald-500/35 rounded-xl flex items-center justify-center relative z-10 shadow-xl overflow-hidden">
+                                <img src="/logo.png" alt="ATC Logo" className="w-full h-full object-cover" />
+                            </div>
                         </div>
-                    </div>
 
-                    <div className="text-left">
-                        <h1 className="text-3xl sm:text-4xl lg:text-5xl font-black text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400 tracking-tight leading-none">
+                        <h1 className="whitespace-nowrap text-3xl sm:text-4xl lg:text-[42px] font-black text-transparent bg-clip-text bg-gradient-to-r from-emerald-300 via-teal-200 to-cyan-300 tracking-tight leading-none">
                             ATC COMMAND
                         </h1>
-                        <div className="flex flex-wrap items-center gap-2 mt-1.5">
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-900/90 border border-slate-800 text-[10px] font-mono uppercase tracking-widest text-slate-300">
-                                <span className={`w-1.5 h-1.5 rounded-full ${statusDot}`} />
-                                {statusLabel}
+                    </div>
+
+                    {/* Live telemetry status strip */}
+                    <div className="flex flex-wrap items-center justify-center gap-2 text-[10px] font-mono uppercase tracking-widest">
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-900/90 border border-slate-800 text-slate-300">
+                            <span className={`w-1.5 h-1.5 rounded-full ${statusDot}`} />
+                            {statusLabel}
+                        </span>
+                        {serverState === 'online' && activeFlights !== null && (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-950/50 border border-emerald-800/50 text-emerald-300">
+                                <Radio className="w-3 h-3" />
+                                {activeFlights} Live
                             </span>
-                            {serverState === 'online' && activeFlights !== null && (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-mono uppercase tracking-widest text-emerald-400/85">
-                                    <Radio className="w-3 h-3" />
-                                    {activeFlights} Traffic
-                                </span>
-                            )}
-                        </div>
+                        )}
+                        <span className="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full bg-slate-900/70 border border-slate-800/80 text-slate-400">
+                            {utcTime} UTC
+                        </span>
                     </div>
                 </div>
 
-                {/* Short single-line tagline */}
-                <p className="text-slate-400 text-xs sm:text-sm font-mono tracking-wide">
-                    Live radar scope &bull; Real-time tower voice
-                </p>
-
-                {/* Animated Mini Radar Scope (desktop only — keeps phone clean & above-the-fold) */}
-                <div className="hidden md:flex items-center justify-center relative w-60 h-60 lg:w-64 lg:h-64 rounded-full bg-[#070d18]/90 border border-emerald-500/25 shadow-[0_0_50px_rgba(16,185,129,0.12)] overflow-hidden">
-                    {/* Range rings */}
-                    <div className="absolute inset-4 rounded-full border border-emerald-500/15" />
-                    <div className="absolute inset-12 rounded-full border border-dashed border-emerald-500/20" />
-                    <div className="absolute inset-20 rounded-full border border-emerald-500/15" />
-
-                    {/* Crosshairs */}
-                    <div className="absolute inset-x-0 top-1/2 h-px bg-emerald-500/15" />
-                    <div className="absolute inset-y-0 left-1/2 w-px bg-emerald-500/15" />
-
-                    {/* Rotating radar sweep beam */}
-                    <div
-                        className="absolute inset-0 animate-radar-sweep"
-                        style={{
-                            background: 'conic-gradient(from 0deg, rgba(16,185,129,0.34) 0deg, rgba(16,185,129,0.08) 38deg, transparent 78deg)'
-                        }}
-                    />
-
-                    {/* Center runway bars */}
-                    <div className="relative z-10 flex flex-col gap-2">
-                        <div className="w-10 h-1 rounded-full bg-slate-500/70 border border-slate-300/30" />
-                        <div className="w-10 h-1 rounded-full bg-slate-500/70 border border-slate-300/30" />
-                    </div>
-
-                    {/* Pulsing aircraft blips */}
-                    <span
-                        className="absolute top-[24%] left-[62%] w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399] animate-blip-ping"
-                        style={{ animationDelay: '0.6s' }}
-                    />
-                    <span
-                        className="absolute top-[64%] left-[28%] w-2 h-2 rounded-full bg-sky-400 shadow-[0_0_10px_#38bdf8] animate-blip-ping"
-                        style={{ animationDelay: '2.9s' }}
-                    />
-                    <span
-                        className="absolute top-[36%] left-[26%] w-1.5 h-1.5 rounded-full bg-emerald-300 shadow-[0_0_8px_#6ee7b7] animate-blip-ping"
-                        style={{ animationDelay: '3.9s' }}
-                    />
-                    <span
-                        className="absolute top-[72%] left-[68%] w-1.5 h-1.5 rounded-full bg-amber-300 shadow-[0_0_8px_#fcd34d] animate-blip-ping"
-                        style={{ animationDelay: '1.8s' }}
-                    />
-
-                    {/* Tiny corner label */}
-                    <span className="absolute bottom-3 text-[9px] font-mono tracking-[0.25em] text-emerald-400/60 uppercase">
-                        09L / 27R
-                    </span>
+                {/* Real HiDPI animated mini-radar preview (desktop only — keeps phone zero-scroll) */}
+                <div className="hidden md:block">
+                    <LoginRadarPreview />
                 </div>
             </div>
 
-            {/* RIGHT SECTION — ACCESS TERMINAL (immediately visible on phone with zero scroll) */}
-            <div className="z-10 w-full md:w-1/2 flex flex-col items-center md:items-end justify-center max-w-[390px] animate-fade-slide">
+            {/* RIGHT SECTION — ACCESS TERMINAL (immediately visible above the fold on phone) */}
+            <div className="z-10 w-full max-w-[385px] animate-fade-slide">
                 <form
                     onSubmit={handleStart}
                     noValidate
-                    className="w-full relative bg-slate-900/75 border border-slate-800/90 p-6 sm:p-7 rounded-2xl backdrop-blur-xl shadow-[0_20px_60px_rgba(0,0,0,0.65)] flex flex-col gap-4 overflow-hidden"
+                    className="w-full relative bg-slate-900/78 border border-slate-800/90 p-6 sm:p-7 rounded-2xl backdrop-blur-xl shadow-[0_24px_70px_rgba(0,0,0,0.7)] flex flex-col gap-4 overflow-hidden"
                 >
-                    <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-emerald-400/60 to-transparent" />
-                    <div className="absolute top-2.5 left-2.5 w-2.5 h-2.5 border-t border-l border-emerald-500/40 rounded-tl-sm" />
-                    <div className="absolute top-2.5 right-2.5 w-2.5 h-2.5 border-t border-r border-emerald-500/40 rounded-tr-sm" />
+                    <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-emerald-400/65 to-transparent" />
+                    <div className="absolute top-2.5 left-2.5 w-2.5 h-2.5 border-t border-l border-emerald-500/45 rounded-tl-sm" />
+                    <div className="absolute top-2.5 right-2.5 w-2.5 h-2.5 border-t border-r border-emerald-500/45 rounded-tr-sm" />
                     <div className="absolute bottom-2.5 left-2.5 w-2.5 h-2.5 border-b border-l border-slate-700/70 rounded-bl-sm" />
                     <div className="absolute bottom-2.5 right-2.5 w-2.5 h-2.5 border-b border-r border-slate-700/70 rounded-br-sm" />
 
@@ -232,7 +198,7 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
                             Station TRACON-01
                         </div>
                         <h2 className="text-xl font-bold text-slate-100 uppercase tracking-wider">Access Terminal</h2>
-                        <p className="text-slate-500 text-[11px] font-mono uppercase tracking-widest">Enter Name to Begin</p>
+                        <p className="text-slate-500 text-[11px] font-mono uppercase tracking-widest">Tower Controller Login</p>
                     </div>
 
                     {error && (
@@ -271,7 +237,7 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
                                 placeholder="e.g. Harsh Kumar"
                                 aria-label="Controller name (required)"
                                 aria-invalid={Boolean(nameError)}
-                                className={`w-full bg-slate-950/80 border rounded-xl pl-9 pr-3 py-2.5 text-sm font-mono text-slate-100 placeholder-slate-600 focus:outline-none transition-colors ${
+                                className={`w-full bg-slate-950/85 border rounded-xl pl-9 pr-3 py-2.5 text-sm font-mono text-slate-100 placeholder-slate-600 focus:outline-none transition-colors ${
                                     nameError
                                         ? 'border-red-500/80 focus:border-red-400'
                                         : 'border-slate-700/80 focus:border-emerald-500/80'
@@ -302,7 +268,7 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
                             <div className={`text-[11px] font-normal mt-0.5 ${
                                 isNameValid ? 'text-emerald-100/80' : 'text-slate-500'
                             }`}>
-                                {isNameValid ? 'Air Traffic Controller Console' : 'Enter your name above first'}
+                                {isNameValid ? 'Enter Control Tower' : 'Enter your name above first'}
                             </div>
                         </div>
                         <div className={`p-2 rounded-lg transition-colors ${

@@ -275,12 +275,41 @@ io.use((socket, next) => {
     return next(new Error('Unauthorized'));
 });
 
+const CONTROLLERS_ROOM = 'atc-controllers';
+const VOICE_ROOM = 'atc-voice';
+const voicePeers = new Map(); // socketId -> { id, name, speaking }
+
+const sanitizeName = (val) => {
+    const clean = String(val || '').replace(/[\r\n\t]/g, ' ').trim().slice(0, 32);
+    return clean || 'Controller';
+};
+
+const broadcastVoicePeers = () => {
+    io.to(CONTROLLERS_ROOM).emit('voice:peers', Array.from(voicePeers.values()));
+};
+
+const leaveVoiceChannel = (socket) => {
+    const existing = voicePeers.get(socket.id);
+    if (!existing) return;
+    voicePeers.delete(socket.id);
+    socket.leave(VOICE_ROOM);
+    socket.to(VOICE_ROOM).emit('voice:peer-left', { id: socket.id });
+    broadcastVoicePeers();
+    game.log(`Radio: ${existing.name} left voice frequency.`, 'INFO');
+};
+
 io.on('connection', (socket) => {
     console.log(`Client connected: ${socket.id} (${socket.data.role})`);
 
     // Send initial state + log history once (subsequent logs stream incrementally via 'log')
     socket.emit('gameState', game.getState());
     socket.emit('initialLogs', game.logs);
+
+    // Track controllers in their own room so they can see who is on frequency / speaking
+    if (socket.data.role === 'CONTROLLER') {
+        socket.join(CONTROLLERS_ROOM);
+        socket.emit('voice:peers', Array.from(voicePeers.values()));
+    }
 
     // Per-socket command rate limiter (max 25 commands / sec)
     let cmdCount = 0;
@@ -308,7 +337,69 @@ io.on('connection', (socket) => {
         }
     });
 
+    // --- Live Controller-to-Controller Voice Signaling (WebRTC Mesh) ---
+    socket.on('voice:join', (payload) => {
+        if (socket.data.role !== 'CONTROLLER') {
+            socket.emit('commandError', { message: 'Voice comms are restricted to controllers.' });
+            return;
+        }
+        const name = sanitizeName(payload?.name);
+        const alreadyIn = voicePeers.has(socket.id);
+        voicePeers.set(socket.id, { id: socket.id, name, speaking: false });
+        socket.join(VOICE_ROOM);
+
+        // Provide current peer list so joiner initiates WebRTC connections
+        const others = Array.from(voicePeers.values()).filter(p => p.id !== socket.id);
+        socket.emit('voice:existing-peers', others);
+        if (!alreadyIn) {
+            socket.to(VOICE_ROOM).emit('voice:peer-joined', { id: socket.id, name });
+            game.log(`Radio: ${name} joined voice frequency.`, 'INFO');
+        }
+        broadcastVoicePeers();
+    });
+
+    socket.on('voice:leave', () => {
+        leaveVoiceChannel(socket);
+    });
+
+    socket.on('voice:rename', (payload) => {
+        const peer = voicePeers.get(socket.id);
+        if (!peer) return;
+        peer.name = sanitizeName(payload?.name);
+        broadcastVoicePeers();
+    });
+
+    socket.on('voice:speaking', (payload) => {
+        const peer = voicePeers.get(socket.id);
+        if (!peer) return;
+        const isSpeaking = Boolean(payload?.speaking);
+        if (peer.speaking !== isSpeaking) {
+            peer.speaking = isSpeaking;
+            broadcastVoicePeers();
+        }
+    });
+
+    socket.on('voice:offer', ({ to, sdp } = {}) => {
+        if (socket.data.role !== 'CONTROLLER' || !sdp) return;
+        const sender = voicePeers.get(socket.id);
+        if (!sender || !voicePeers.has(to)) return;
+        io.to(to).emit('voice:offer', { from: socket.id, name: sender.name, sdp });
+    });
+
+    socket.on('voice:answer', ({ to, sdp } = {}) => {
+        if (socket.data.role !== 'CONTROLLER' || !sdp) return;
+        if (!voicePeers.has(socket.id) || !voicePeers.has(to)) return;
+        io.to(to).emit('voice:answer', { from: socket.id, sdp });
+    });
+
+    socket.on('voice:ice', ({ to, candidate } = {}) => {
+        if (socket.data.role !== 'CONTROLLER' || !candidate) return;
+        if (!voicePeers.has(socket.id) || !voicePeers.has(to)) return;
+        io.to(to).emit('voice:ice', { from: socket.id, candidate });
+    });
+
     socket.on('disconnect', () => {
+        leaveVoiceChannel(socket);
         console.log(`Client disconnected: ${socket.id}`);
     });
 });

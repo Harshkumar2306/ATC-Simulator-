@@ -30,9 +30,9 @@ const formatDuration = (seconds) => {
     if (s < 60) return `${s}s`;
     const m = Math.floor(s / 60);
     const rem = s % 60;
-    if (m < 60) return `${m}m ${String(rem).padStart(2, '0')}s`;
+    if (m < 60) return `${m}m${String(rem).padStart(2, '0')}s`;
     const h = Math.floor(m / 60);
-    return `${h}h ${String(m % 60).padStart(2, '0')}m`;
+    return `${h}h${String(m % 60).padStart(2, '0')}m`;
 };
 
 const getDurationSec = (ac, nowMs) => {
@@ -145,42 +145,28 @@ function buildCsvReport(game) {
     return '\uFEFF' + rows.join('\r\n');
 }
 
-const getStatusStyle = (ac) => {
-    const status = String(ac.status || ac.state || 'ACTIVE').toUpperCase();
-    if (status === 'CRASHED') {
-        return { bg: '#fee2e2', fg: '#b91c1c', border: '#fca5a5', label: 'CRASHED' };
-    }
-    if (status === 'DIVERTED/LOST') {
-        return { bg: '#fef3c7', fg: '#b45309', border: '#fcd34d', label: 'DIVERTED' };
-    }
-    if (ac.state === 'FINISHED' && (status === 'LANDED' || ac.type === 'ARRIVAL')) {
-        return { bg: '#dcfce7', fg: '#15803d', border: '#86efac', label: status };
-    }
-    if (ac.state === 'FINISHED' && (status === 'DEPARTED' || ac.type === 'DEPARTURE')) {
-        return { bg: '#dbeafe', fg: '#1d4ed8', border: '#93c5fd', label: status };
-    }
-    if (ac.emergency) {
-        return { bg: '#fee2e2', fg: '#b91c1c', border: '#f87171', label: status };
-    }
-    return { bg: '#e0f2fe', fg: '#0369a1', border: '#7dd3fc', label: status };
-};
+// Formal monochrome official document palette
+const INK = '#111827';
+const INK_MUTED = '#4b5563';
+const INK_LIGHT = '#6b7280';
+const RULE_DARK = '#1f2937';
+const RULE_MID = '#9ca3af';
+const RULE_LIGHT = '#d1d5db';
+const TINT = '#f3f4f6';
+const TINT_ALT = '#f9fafb';
+const ALERT_INK = '#991b1b';
 
-function drawRadarLogo(doc, cx, cy, r) {
-    doc.save();
-    doc.circle(cx, cy, r).fillAndStroke('#0f172a', '#10b981');
-    doc.lineWidth(0.6).strokeColor('#065f46');
-    doc.circle(cx, cy, r * 0.62).stroke();
-    doc.moveTo(cx - r * 0.85, cy).lineTo(cx + r * 0.85, cy).stroke();
-    doc.moveTo(cx, cy - r * 0.85).lineTo(cx, cy + r * 0.85).stroke();
-    doc.lineWidth(1.5).strokeColor('#34d399');
-    doc.moveTo(cx, cy).lineTo(cx + r * 0.65, cy - r * 0.45).stroke();
-    doc.circle(cx + r * 0.38, cy - r * 0.25, 1.8).fill('#6ee7b7');
-    doc.circle(cx - r * 0.35, cy + r * 0.32, 1.4).fill('#38bdf8');
-    doc.restore();
+function drawDoubleRule(doc, x, y, w) {
+    doc.moveTo(x, y).lineTo(x + w, y).lineWidth(1.4).strokeColor(INK).stroke();
+    doc.moveTo(x, y + 2.6).lineTo(x + w, y + 2.6).lineWidth(0.5).strokeColor(INK).stroke();
 }
 
-function drawRoundedRect(doc, x, y, w, h, r) {
-    return doc.roundedRect(x, y, w, h, r);
+function drawFormCell(doc, x, y, w, h, label, value, valueColor = INK) {
+    doc.rect(x, y, w, h).lineWidth(0.5).strokeColor(RULE_MID).stroke();
+    doc.font('Courier-Bold').fontSize(5.8).fillColor(INK_LIGHT)
+        .text(label, x + 5, y + 4, { width: w - 10, lineBreak: false });
+    doc.font('Courier-Bold').fontSize(9.2).fillColor(valueColor)
+        .text(value, x + 5, y + 14.5, { width: w - 10, lineBreak: false });
 }
 
 function streamPdfReport(game, res) {
@@ -205,339 +191,342 @@ function streamPdfReport(game, res) {
     res.setHeader('Content-Disposition', 'attachment; filename="atc_full_report.pdf"');
     doc.pipe(res);
 
-    const LEFT = 36;
-    const RIGHT = 756;
-    const WIDTH = RIGHT - LEFT; // 720 pt
+    const LEFT = 34;
+    const RIGHT = 758;
+    const WIDTH = RIGHT - LEFT; // 724 pt
     const GENERATED_STR = formatUtcDateTime(generatedAt) + ' UTC';
+    const DOC_REF = `TRACON01-${generatedAt.toISOString().slice(0, 10).replace(/-/g, '')}`;
 
-    // --- PAGE 1 TOP HERO BANNER ---
-    doc.rect(0, 0, 792, 66).fill('#0b1220');
-    doc.rect(0, 66, 792, 3).fill('#10b981');
+    // =========================================================================
+    // PAGE 1 — OFFICIAL LETTERHEAD
+    // =========================================================================
+    drawDoubleRule(doc, LEFT, 28, WIDTH);
 
-    drawRadarLogo(doc, LEFT + 18, 33, 16);
+    doc.font('Courier-Bold').fontSize(15).fillColor(INK)
+        .text('AIR TRAFFIC CONTROL OPERATIONS LOG', LEFT, 38, { lineBreak: false });
+    doc.font('Courier').fontSize(7.5).fillColor(INK_MUTED)
+        .text('TERMINAL RADAR APPROACH CONTROL  |  STATION: TRACON-01  |  RUNWAYS: 09L / 27R', LEFT, 56, { lineBreak: false });
+    doc.font('Courier').fontSize(7).fillColor(INK_LIGHT)
+        .text('OFFICIAL SYSTEM-GENERATED RECORD  —  ALL TIMESTAMPS IN COORDINATED UNIVERSAL TIME (UTC)', LEFT, 67, { lineBreak: false });
 
-    doc.font('Helvetica-Bold').fontSize(19).fillColor('#ffffff')
-        .text('ATC COMMAND CENTER', LEFT + 44, 17, { lineBreak: false });
-    doc.font('Helvetica').fontSize(8.5).fillColor('#94a3b8')
-        .text('OFFICIAL TERMINAL OPERATIONS REPORT  •  STATION TRACON-01  •  UTC', LEFT + 44, 41, { lineBreak: false });
+    // Right-side official document control stamp box
+    const stampX = RIGHT - 176;
+    const stampY = 36;
+    const stampW = 176;
+    const stampH = 40;
+    doc.rect(stampX, stampY, stampW, stampH).fillAndStroke(TINT, RULE_DARK);
+    doc.font('Courier-Bold').fontSize(6.5).fillColor(INK)
+        .text(`FORM NO. : ATC-OPS-01 (REV 2.0)`, stampX + 7, stampY + 5, { lineBreak: false });
+    doc.font('Courier').fontSize(6.5).fillColor(INK_MUTED)
+        .text(`DOC REF. : ${DOC_REF}`, stampX + 7, stampY + 14.5, { lineBreak: false });
+    doc.text(`ISSUED   : ${GENERATED_STR}`, stampX + 7, stampY + 24, { lineBreak: false });
 
-    // Right side status chips inside header
+    drawDoubleRule(doc, LEFT, 82, WIDTH);
+
+    // =========================================================================
+    // SECTION I — SESSION & METEOROLOGICAL SUMMARY (OFFICIAL FORM GRID)
+    // =========================================================================
+    let y = 94;
+    doc.font('Courier-Bold').fontSize(7.5).fillColor(INK)
+        .text('SECTION I.  SESSION PARAMETERS & OPERATIONAL SUMMARY', LEFT, y, { lineBreak: false });
+    y += 11;
+
     const wxCond = weather?.condition || 'VFR';
-    const wxColor = wxCond === 'IFR' ? '#ef4444' : wxCond === 'MVFR' ? '#f59e0b' : '#10b981';
     const windStr = weather
-        ? `${String(Math.round(weather.windHeading || 0)).padStart(3, '0')}° / ${Math.round(weather.windSpeed || 0)} kt`
+        ? `${String(Math.round(weather.windHeading || 0)).padStart(3, '0')} DEG / ${Math.round(weather.windSpeed || 0)} KT`
         : 'CALM';
+    const c5 = WIDTH / 5;
 
-    // Live / Paused chip
-    const stateLabel = paused ? 'PAUSED' : 'LIVE';
-    const stateColor = paused ? '#f59e0b' : '#10b981';
-    drawRoundedRect(doc, RIGHT - 54, 16, 54, 17, 4).fill(stateColor);
-    doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#0b1220')
-        .text(stateLabel, RIGHT - 54, 21, { width: 54, align: 'center', lineBreak: false });
+    // Row 1 — Facility / Meteorology
+    drawFormCell(doc, LEFT + c5 * 0, y, c5, 29, 'FACILITY / SECTOR', 'TRACON-01');
+    drawFormCell(doc, LEFT + c5 * 1, y, c5, 29, 'AIRSPACE STATUS', paused ? 'HOLD / PAUSED' : 'ACTIVE / LIVE');
+    drawFormCell(doc, LEFT + c5 * 2, y, c5, 29, 'FLIGHT RULES (WX)', wxCond, wxCond === 'IFR' ? ALERT_INK : INK);
+    drawFormCell(doc, LEFT + c5 * 3, y, c5, 29, 'SURFACE WIND', windStr);
+    drawFormCell(doc, LEFT + c5 * 4, y, c5, 29, 'TIME STANDARD', 'UTC (ZULU)');
+    y += 29;
 
-    // Weather chip
-    drawRoundedRect(doc, RIGHT - 166, 16, 106, 17, 4).fill('#1e293b');
-    doc.circle(RIGHT - 157, 24.5, 2.8).fill(wxColor);
-    doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#e2e8f0')
-        .text(`${wxCond}  ${windStr}`, RIGHT - 150, 21, { width: 86, lineBreak: false });
+    // Row 2 — Operational KPIs
+    drawFormCell(doc, LEFT + c5 * 0, y, c5, 29, 'TOTAL FLIGHTS', `${stats.total}  (${stats.arrivals}A / ${stats.departures}D)`);
+    drawFormCell(doc, LEFT + c5 * 1, y, c5, 29, 'ACTIVE TRAFFIC', `${stats.activeCount}  (${stats.activeArr}A / ${stats.activeDep}D)`);
+    drawFormCell(doc, LEFT + c5 * 2, y, c5, 29, 'COMPLETED OPS', `${stats.landed + stats.departed}  (${stats.landed} LND / ${stats.departed} DEP)`);
+    drawFormCell(doc, LEFT + c5 * 3, y, c5, 29, 'SAFETY RATE', `${stats.safetyRate.toFixed(1)}%`, stats.safetyRate < 95 ? ALERT_INK : INK);
+    drawFormCell(
+        doc,
+        LEFT + c5 * 4,
+        y,
+        c5,
+        29,
+        'INCIDENTS (C/D/EMG)',
+        `${stats.crashed} / ${stats.diverted} / ${stats.emergencies}`,
+        (stats.crashed + stats.diverted + stats.emergencies) > 0 ? ALERT_INK : INK
+    );
+    y += 38;
 
-    // Generated timestamp
-    doc.font('Helvetica').fontSize(7.5).fillColor('#94a3b8')
-        .text(`Generated: ${GENERATED_STR}`, RIGHT - 210, 42, { width: 210, align: 'right', lineBreak: false });
+    // =========================================================================
+    // SECTION II — STATISTICAL LEDGER & RUNWAY STATUS
+    // =========================================================================
+    doc.font('Courier-Bold').fontSize(7.5).fillColor(INK)
+        .text('SECTION II.  OUTCOME DISTRIBUTION & AIRFIELD DISPOSITION', LEFT, y, { lineBreak: false });
+    y += 11;
 
-    // --- 5 KPI STAT CARDS ---
-    const cardY = 82;
-    const cardH = 54;
-    const gap = 10;
-    const cardW = (WIDTH - gap * 4) / 5; // 136 pt each
+    const leftW = 434;
+    const rightX = LEFT + leftW + 14;
+    const rightW = WIDTH - leftW - 14; // 276 pt
+    const boxH = 74;
 
-    const kpis = [
-        {
-            label: 'TOTAL FLIGHTS',
-            value: String(stats.total),
-            sub: `${stats.arrivals} ARR  •  ${stats.departures} DEP`,
-            accent: '#0f172a',
-            valueColor: '#0f172a'
-        },
-        {
-            label: 'ACTIVE TRAFFIC',
-            value: String(stats.activeCount),
-            sub: `${stats.activeArr} ARR  •  ${stats.activeDep} DEP`,
-            accent: '#0284c7',
-            valueColor: '#0369a1'
-        },
-        {
-            label: 'COMPLETED',
-            value: String(stats.landed + stats.departed),
-            sub: `${stats.landed} LANDED  •  ${stats.departed} DEP`,
-            accent: '#10b981',
-            valueColor: '#047857'
-        },
-        {
-            label: 'SAFETY RATE',
-            value: `${stats.safetyRate.toFixed(1)}%`,
-            sub: stats.crashed === 0 ? 'ZERO CRASH EVENTS' : `${stats.crashed} HULL LOSS`,
-            accent: stats.safetyRate >= 95 ? '#10b981' : stats.safetyRate >= 80 ? '#f59e0b' : '#dc2626',
-            valueColor: stats.safetyRate >= 95 ? '#047857' : stats.safetyRate >= 80 ? '#b45309' : '#b91c1c'
-        },
-        {
-            label: 'INCIDENTS / EMG',
-            value: String(stats.crashed + stats.diverted),
-            sub: `${stats.crashed} CRASH • ${stats.diverted} DIV • ${stats.emergencies} EMG`,
-            accent: (stats.crashed + stats.diverted + stats.emergencies) > 0 ? '#dc2626' : '#10b981',
-            valueColor: (stats.crashed + stats.diverted) > 0 ? '#b91c1c' : '#0f172a'
-        }
-    ];
-
-    kpis.forEach((k, i) => {
-        const cx = LEFT + i * (cardW + gap);
-        drawRoundedRect(doc, cx, cardY, cardW, cardH, 6).fillAndStroke('#f8fafc', '#e2e8f0');
-        doc.save();
-        drawRoundedRect(doc, cx, cardY, cardW, cardH, 6).clip();
-        doc.rect(cx, cardY, cardW, 3.5).fill(k.accent);
-        doc.restore();
-        doc.font('Helvetica-Bold').fontSize(6.8).fillColor('#64748b')
-            .text(k.label, cx + 10, cardY + 11, { width: cardW - 20, lineBreak: false });
-        doc.font('Helvetica-Bold').fontSize(19).fillColor(k.valueColor)
-            .text(k.value, cx + 10, cardY + 21, { width: cardW - 20, lineBreak: false });
-        doc.font('Helvetica').fontSize(6.6).fillColor('#64748b')
-            .text(k.sub, cx + 10, cardY + 42, { width: cardW - 20, lineBreak: false });
-    });
-
-    // --- VISUAL ANALYTICS ROW (2 PANELS) ---
-    const chartY = 148;
-    const chartH = 92;
-    const leftPanelW = 410;
-    const rightPanelX = LEFT + leftPanelW + 12;
-    const rightPanelW = WIDTH - leftPanelW - 12; // 298 pt
-
-    // Left Panel: Flight Outcome Horizontal Bar Chart
-    drawRoundedRect(doc, LEFT, chartY, leftPanelW, chartH, 6).fillAndStroke('#ffffff', '#e2e8f0');
-    doc.font('Helvetica-Bold').fontSize(8).fillColor('#0f172a')
-        .text('FLIGHT OUTCOME BREAKDOWN', LEFT + 12, chartY + 9, { lineBreak: false });
+    // Left Box: Outcome Distribution Ledger
+    doc.rect(LEFT, y, leftW, boxH).lineWidth(0.6).strokeColor(RULE_DARK).stroke();
+    doc.rect(LEFT, y, leftW, 14).fill(TINT);
+    doc.moveTo(LEFT, y + 14).lineTo(LEFT + leftW, y + 14).lineWidth(0.5).strokeColor(RULE_MID).stroke();
+    doc.font('Courier-Bold').fontSize(6.5).fillColor(INK)
+        .text('OUTCOME', LEFT + 8, y + 4.5, { lineBreak: false })
+        .text('QTY', LEFT + 110, y + 4.5, { width: 32, align: 'right', lineBreak: false })
+        .text('SHARE', LEFT + 150, y + 4.5, { width: 42, align: 'right', lineBreak: false })
+        .text('PROPORTIONAL BAR', LEFT + 206, y + 4.5, { lineBreak: false });
 
     const denom = Math.max(1, stats.total);
-    const bars = [
-        { label: 'Active', count: stats.activeCount, color: '#0ea5e9' },
-        { label: 'Landed', count: stats.landed, color: '#10b981' },
-        { label: 'Departed', count: stats.departed, color: '#3b82f6' },
-        { label: 'Diverted', count: stats.diverted, color: '#f59e0b' },
-        { label: 'Crashed', count: stats.crashed, color: '#ef4444' }
+    const ledger = [
+        { label: 'ACTIVE / IN PROGRESS', count: stats.activeCount, color: '#374151' },
+        { label: 'LANDED (ARRIVALS)', count: stats.landed, color: '#1f2937' },
+        { label: 'DEPARTED (OUTBOUND)', count: stats.departed, color: '#4b5563' },
+        { label: 'DIVERTED / LOST', count: stats.diverted, color: '#6b7280' },
+        { label: 'CRASHED (INCIDENT)', count: stats.crashed, color: ALERT_INK }
     ];
+    ledger.forEach((row, idx) => {
+        const ry = y + 18 + idx * 10.6;
+        const pct = ((row.count / denom) * 100).toFixed(1);
+        const barW = 212;
+        const fillW = row.count > 0 ? Math.max(2, (row.count / denom) * barW) : 0;
 
-    const barTrackX = LEFT + 68;
-    const barTrackW = 266;
-    bars.forEach((b, idx) => {
-        const by = chartY + 25 + idx * 12.5;
-        const pct = Math.round((b.count / denom) * 100);
-        const fillW = b.count > 0 ? Math.max(4, (b.count / denom) * barTrackW) : 0;
+        doc.font('Courier').fontSize(6.3).fillColor(row.count > 0 && row.color === ALERT_INK ? ALERT_INK : INK)
+            .text(row.label, LEFT + 8, ry, { lineBreak: false });
+        doc.font('Courier-Bold').text(String(row.count), LEFT + 110, ry, { width: 32, align: 'right', lineBreak: false });
+        doc.font('Courier').fillColor(INK_MUTED)
+            .text(`${pct}%`, LEFT + 150, ry, { width: 42, align: 'right', lineBreak: false });
 
-        doc.font('Helvetica').fontSize(7.2).fillColor('#475569')
-            .text(b.label, LEFT + 12, by, { width: 52, lineBreak: false });
-        drawRoundedRect(doc, barTrackX, by + 1, barTrackW, 6.5, 3).fill('#f1f5f9');
+        doc.rect(LEFT + 206, ry + 0.8, barW, 5.2).lineWidth(0.4).strokeColor(RULE_LIGHT).stroke();
         if (fillW > 0) {
-            drawRoundedRect(doc, barTrackX, by + 1, fillW, 6.5, 3).fill(b.color);
+            doc.rect(LEFT + 206, ry + 0.8, fillW, 5.2).fill(row.color);
         }
-        doc.font('Helvetica-Bold').fontSize(7.2).fillColor('#1e293b')
-            .text(`${b.count}  (${pct}%)`, barTrackX + barTrackW + 8, by, { width: 60, lineBreak: false });
     });
 
-    // Right Panel: Traffic Mix & Airfield Snapshot
-    drawRoundedRect(doc, rightPanelX, chartY, rightPanelW, chartH, 6).fillAndStroke('#ffffff', '#e2e8f0');
-    doc.font('Helvetica-Bold').fontSize(8).fillColor('#0f172a')
-        .text('TRAFFIC MIX & AIRFIELD STATUS', rightPanelX + 12, chartY + 9, { lineBreak: false });
+    // Right Box: Traffic Split & Runway Conditions
+    doc.rect(rightX, y, rightW, boxH).lineWidth(0.6).strokeColor(RULE_DARK).stroke();
+    doc.rect(rightX, y, rightW, 14).fill(TINT);
+    doc.moveTo(rightX, y + 14).lineTo(rightX + rightW, y + 14).lineWidth(0.5).strokeColor(RULE_MID).stroke();
+    doc.font('Courier-Bold').fontSize(6.5).fillColor(INK)
+        .text('ITEM', rightX + 8, y + 4.5, { lineBreak: false })
+        .text('RECORDED STATUS', rightX + 120, y + 4.5, { width: rightW - 128, align: 'right', lineBreak: false });
 
-    const mixBarX = rightPanelX + 12;
-    const mixBarW = rightPanelW - 24;
-    const arrRatio = stats.total > 0 ? stats.arrivals / stats.total : 0.5;
-    const arrW = Math.round(mixBarW * arrRatio);
-
-    doc.font('Helvetica').fontSize(7).fillColor('#047857')
-        .text(`Arrivals: ${stats.arrivals} (${Math.round(arrRatio * 100)}%)`, mixBarX, chartY + 24, { lineBreak: false });
-    doc.font('Helvetica').fontSize(7).fillColor('#1d4ed8')
-        .text(`Departures: ${stats.departures} (${stats.total > 0 ? 100 - Math.round(arrRatio * 100) : 50}%)`, mixBarX, chartY + 24, { width: mixBarW, align: 'right', lineBreak: false });
-
-    drawRoundedRect(doc, mixBarX, chartY + 35, mixBarW, 9, 4).fill('#3b82f6');
-    if (arrW > 0) {
-        doc.save();
-        drawRoundedRect(doc, mixBarX, chartY + 35, mixBarW, 9, 4).clip();
-        doc.rect(mixBarX, chartY + 35, arrW, 9).fill('#10b981');
-        doc.restore();
-    }
-
-    // Runways row
-    doc.font('Helvetica-Bold').fontSize(7).fillColor('#64748b')
-        .text('RUNWAYS', mixBarX, chartY + 51, { lineBreak: false });
     const rwList = runways.length > 0 ? runways : [{ id: '09L', status: 'FREE' }, { id: '27R', status: 'FREE' }];
-    const rwW = (mixBarW - 8) / Math.max(2, rwList.length);
-    rwList.slice(0, 2).forEach((rw, idx) => {
-        const rx = mixBarX + idx * (rwW + 8);
-        const st = String(rw.status || 'FREE').toUpperCase();
-        const rBg = st === 'MAINTENANCE' ? '#fef3c7' : st === 'OCCUPIED' ? '#fee2e2' : '#dcfce7';
-        const rFg = st === 'MAINTENANCE' ? '#b45309' : st === 'OCCUPIED' ? '#b91c1c' : '#15803d';
-        drawRoundedRect(doc, rx, chartY + 62, rwW, 20, 4).fillAndStroke(rBg, '#e2e8f0');
-        doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#0f172a')
-            .text(`RWY ${rw.id}`, rx + 7, chartY + 68.5, { lineBreak: false });
-        doc.font('Helvetica-Bold').fontSize(6.6).fillColor(rFg)
-            .text(st === 'MAINTENANCE' ? 'MAINT' : st, rx + 7, chartY + 69, { width: rwW - 14, align: 'right', lineBreak: false });
+    const rightRows = [
+        { k: 'ARRIVAL MOVEMENTS', v: `${stats.arrivals} (${stats.total > 0 ? Math.round((stats.arrivals / stats.total) * 100) : 0}%)` },
+        { k: 'DEPARTURE MOVEMENTS', v: `${stats.departures} (${stats.total > 0 ? Math.round((stats.departures / stats.total) * 100) : 0}%)` },
+        { k: 'ACTIVE EMERGENCIES', v: stats.emergencies > 0 ? `${stats.emergencies} [SQUAWK 7700]` : 'NONE RECORDED', alert: stats.emergencies > 0 },
+        { k: `RUNWAY ${rwList[0]?.id || '09L'}`, v: String(rwList[0]?.status || 'FREE').toUpperCase(), alert: String(rwList[0]?.status).toUpperCase() === 'OCCUPIED' },
+        { k: `RUNWAY ${rwList[1]?.id || '27R'}`, v: String(rwList[1]?.status || 'FREE').toUpperCase(), alert: String(rwList[1]?.status).toUpperCase() === 'OCCUPIED' }
+    ];
+    rightRows.forEach((item, idx) => {
+        const ry = y + 18 + idx * 10.6;
+        doc.font('Courier').fontSize(6.3).fillColor(INK_MUTED)
+            .text(item.k, rightX + 8, ry, { lineBreak: false });
+        doc.font('Courier-Bold').fillColor(item.alert ? ALERT_INK : INK)
+            .text(item.v, rightX + 120, ry, { width: rightW - 128, align: 'right', lineBreak: false });
     });
 
-    // --- FLIGHT OPERATIONS TABLE ---
+    y += boxH + 14;
+
+    // =========================================================================
+    // SECTION III — CHRONOLOGICAL FLIGHT OPERATIONS LOG
+    // =========================================================================
+    doc.font('Courier-Bold').fontSize(7.5).fillColor(INK)
+        .text('SECTION III.  CHRONOLOGICAL FLIGHT OPERATIONS RECORD', LEFT, y, { lineBreak: false });
+    doc.font('Courier').fontSize(6.5).fillColor(INK_LIGHT)
+        .text(`SORTED: MOST RECENT FIRST  |  ENTRIES: ${allFlights.length}`, RIGHT - 210, y + 0.5, { width: 210, align: 'right', lineBreak: false });
+    y += 11;
+
     const cols = {
-        time: { x: 42, w: 46 },
-        flight: { x: 90, w: 72 },
-        route: { x: 164, w: 54 },
-        gate: { x: 220, w: 26 },
-        squawk: { x: 248, w: 34 },
-        type: { x: 284, w: 30 },
-        status: { x: 318, w: 96 },
-        alt: { x: 418, w: 44 },
-        spd: { x: 464, w: 34 },
-        hdg: { x: 500, w: 32 },
-        fuel: { x: 536, w: 76 },
-        rwy: { x: 616, w: 32 },
-        action: { x: 650, w: 48 },
-        dur: { x: 700, w: 48 }
+        time: { x: LEFT + 4, w: 46 },
+        callsign: { x: LEFT + 52, w: 52 },
+        wake: { x: LEFT + 106, w: 14 },
+        route: { x: LEFT + 122, w: 54 },
+        gate: { x: LEFT + 178, w: 26 },
+        squawk: { x: LEFT + 206, w: 32 },
+        type: { x: LEFT + 240, w: 24 },
+        status: { x: LEFT + 266, w: 112 },
+        alt: { x: LEFT + 380, w: 48 },
+        spd: { x: LEFT + 430, w: 36 },
+        hdg: { x: LEFT + 468, w: 30 },
+        fuel: { x: LEFT + 500, w: 62 },
+        rwy: { x: LEFT + 564, w: 30 },
+        end: { x: LEFT + 596, w: 48 },
+        dur: { x: LEFT + 646, w: 74 }
     };
 
     const drawTableHeader = (startY) => {
-        drawRoundedRect(doc, LEFT, startY, WIDTH, 22, 4).fill('#0f172a');
-        doc.fillColor('#e2e8f0').font('Helvetica-Bold').fontSize(7.2);
-        const ty = startY + 7.5;
-        doc.text('START (Z)', cols.time.x, ty, { width: cols.time.w, lineBreak: false });
-        doc.text('FLIGHT / WAKE', cols.flight.x, ty, { width: cols.flight.w, lineBreak: false });
+        doc.rect(LEFT, startY, WIDTH, 18).fill(TINT);
+        doc.moveTo(LEFT, startY).lineTo(RIGHT, startY).lineWidth(1.1).strokeColor(INK).stroke();
+        doc.moveTo(LEFT, startY + 18).lineTo(RIGHT, startY + 18).lineWidth(0.9).strokeColor(INK).stroke();
+
+        doc.font('Courier-Bold').fontSize(6.3).fillColor(INK);
+        const ty = startY + 6;
+        doc.text('START(Z)', cols.time.x, ty, { width: cols.time.w, lineBreak: false });
+        doc.text('CALLSIGN', cols.callsign.x, ty, { width: cols.callsign.w, lineBreak: false });
+        doc.text('W', cols.wake.x, ty, { width: cols.wake.w, align: 'center', lineBreak: false });
         doc.text('ROUTE', cols.route.x, ty, { width: cols.route.w, lineBreak: false });
         doc.text('GATE', cols.gate.x, ty, { width: cols.gate.w, lineBreak: false });
         doc.text('SQWK', cols.squawk.x, ty, { width: cols.squawk.w, lineBreak: false });
-        doc.text('TYPE', cols.type.x, ty, { width: cols.type.w, lineBreak: false });
-        doc.text('OUTCOME / STATUS', cols.status.x, ty, { width: cols.status.w, align: 'center', lineBreak: false });
-        doc.text('ALT (FT)', cols.alt.x, ty, { width: cols.alt.w, align: 'right', lineBreak: false });
+        doc.text('TYP', cols.type.x, ty, { width: cols.type.w, lineBreak: false });
+        doc.text('PHASE / STATUS', cols.status.x, ty, { width: cols.status.w, lineBreak: false });
+        doc.text('ALT(FT)', cols.alt.x, ty, { width: cols.alt.w, align: 'right', lineBreak: false });
         doc.text('SPD', cols.spd.x, ty, { width: cols.spd.w, align: 'right', lineBreak: false });
         doc.text('HDG', cols.hdg.x, ty, { width: cols.hdg.w, align: 'right', lineBreak: false });
-        doc.text('FUEL LEVEL', cols.fuel.x, ty, { width: cols.fuel.w, align: 'center', lineBreak: false });
+        doc.text('FUEL(S/%)', cols.fuel.x, ty, { width: cols.fuel.w, align: 'right', lineBreak: false });
         doc.text('RWY', cols.rwy.x, ty, { width: cols.rwy.w, align: 'center', lineBreak: false });
-        doc.text('ACTION (Z)', cols.action.x, ty, { width: cols.action.w, align: 'center', lineBreak: false });
+        doc.text('ACTION(Z)', cols.end.x, ty, { width: cols.end.w, align: 'center', lineBreak: false });
         doc.text('DURATION', cols.dur.x, ty, { width: cols.dur.w, align: 'right', lineBreak: false });
     };
 
     const drawContHeader = () => {
-        doc.rect(0, 0, 792, 34).fill('#0b1220');
-        doc.rect(0, 34, 792, 2).fill('#10b981');
-        doc.font('Helvetica-Bold').fontSize(11).fillColor('#ffffff')
-            .text('ATC COMMAND CENTER  —  FLIGHT OPERATIONS LOG (CONT.)', LEFT, 11.5, { lineBreak: false });
-        doc.font('Helvetica').fontSize(7.5).fillColor('#94a3b8')
-            .text(GENERATED_STR, RIGHT - 160, 13, { width: 160, align: 'right', lineBreak: false });
+        drawDoubleRule(doc, LEFT, 24, WIDTH);
+        doc.font('Courier-Bold').fontSize(9.5).fillColor(INK)
+            .text('AIR TRAFFIC CONTROL OPERATIONS LOG  (CONTINUED)', LEFT, 33, { lineBreak: false });
+        doc.font('Courier').fontSize(6.5).fillColor(INK_MUTED)
+            .text(`DOC REF: ${DOC_REF}  |  ${GENERATED_STR}`, RIGHT - 260, 35, { width: 260, align: 'right', lineBreak: false });
+        doc.moveTo(LEFT, 47).lineTo(RIGHT, 47).lineWidth(0.6).strokeColor(RULE_DARK).stroke();
     };
 
-    let y = 252;
     drawTableHeader(y);
-    y += 23;
+    y += 18;
+
+    const ROW_H = 16.5;
 
     if (allFlights.length === 0) {
-        drawRoundedRect(doc, LEFT, y + 6, WIDTH, 44, 6).fillAndStroke('#f8fafc', '#e2e8f0');
-        doc.font('Helvetica').fontSize(9.5).fillColor('#64748b')
-            .text('No flight records recorded in this session yet.', LEFT, y + 23, { width: WIDTH, align: 'center', lineBreak: false });
+        doc.rect(LEFT, y, WIDTH, 34).lineWidth(0.5).strokeColor(RULE_LIGHT).stroke();
+        doc.font('Courier').fontSize(7.5).fillColor(INK_MUTED)
+            .text('--- NO FLIGHT RECORDS RECORDED IN CURRENT SESSION ---', LEFT, y + 13, { width: WIDTH, align: 'center', lineBreak: false });
+        y += 34;
     } else {
-        const ROW_H = 20;
-        allFlights.forEach((ac, index) => {
+        allFlights.forEach((ac, idx) => {
             if (closed) return;
-            if (y + ROW_H > 554) {
+            if (y + ROW_H > 544) {
                 doc.addPage({ size: 'LETTER', layout: 'landscape', margin: 0 });
                 drawContHeader();
-                y = 48;
+                y = 54;
                 drawTableHeader(y);
-                y += 23;
+                y += 18;
             }
 
-            const isIncident = Boolean(ac.emergency || ac.status === 'CRASHED');
-            const rowBg = isIncident ? '#fef2f2' : (index % 2 === 0 ? '#f8fafc' : '#ffffff');
-            doc.rect(LEFT, y, WIDTH, ROW_H).fill(rowBg);
-            if (isIncident) {
-                doc.rect(LEFT, y, 2.5, ROW_H).fill('#dc2626');
+            if (idx % 2 === 0) {
+                doc.rect(LEFT, y, WIDTH, ROW_H).fill(TINT_ALT);
             }
-            doc.rect(LEFT, y + ROW_H - 0.5, WIDTH, 0.5).fill('#e2e8f0');
+            doc.moveTo(LEFT, y + ROW_H).lineTo(RIGHT, y + ROW_H).lineWidth(0.35).strokeColor(RULE_LIGHT).stroke();
 
-            const ty = y + 6.5;
-            doc.font('Helvetica').fontSize(7.2).fillColor('#64748b')
+            const rawStatus = String(ac.status || ac.state || 'ACTIVE').toUpperCase();
+            const isCrashed = rawStatus === 'CRASHED';
+            const isDiverted = rawStatus === 'DIVERTED/LOST';
+            const isEmergency = Boolean(ac.emergency);
+            const isAlert = isCrashed || isEmergency;
+            const statusText = isCrashed
+                ? '[!] CRASHED'
+                : isDiverted
+                ? 'DIVERTED/LOST'
+                : isEmergency
+                ? `[!] ${rawStatus}`
+                : rawStatus;
+
+            const ty = y + 5.2;
+            const fuelSec = Math.round(Number(ac.fuel) || 0);
+            const fuelPct = getFuelPercent(ac);
+            const lowFuel = fuelSec < 60;
+
+            doc.font('Courier').fontSize(6.5).fillColor(INK_MUTED)
                 .text(formatUtcTime(ac.spawnTime), cols.time.x, ty, { width: cols.time.w, lineBreak: false });
 
-            // Callsign + Wake + tiny EMG marker
-            doc.font('Helvetica-Bold').fontSize(7.6).fillColor(isIncident ? '#b91c1c' : '#0f172a')
-                .text(`${ac.callsign || '-'}`, cols.flight.x, ty, { lineBreak: false });
-            const wakeText = `(${ac.wakeCategory || 'M'})`;
-            const csWidth = doc.widthOfString(ac.callsign || '-');
-            doc.font('Helvetica').fontSize(6.6).fillColor('#64748b')
-                .text(wakeText, cols.flight.x + csWidth + 3, ty + 0.5, { lineBreak: false });
-            if (ac.emergency) {
-                const emgX = cols.flight.x + csWidth + doc.widthOfString(wakeText) + 6;
-                drawRoundedRect(doc, emgX, y + 5, 20, 10, 2).fill('#dc2626');
-                doc.font('Helvetica-Bold').fontSize(5.5).fillColor('#ffffff')
-                    .text('EMG', emgX, y + 7.5, { width: 20, align: 'center', lineBreak: false });
-            }
+            doc.font('Courier-Bold').fillColor(isAlert ? ALERT_INK : INK)
+                .text(ac.callsign || '-', cols.callsign.x, ty, { width: cols.callsign.w, lineBreak: false });
 
-            // Route
-            doc.font('Helvetica').fontSize(7.2).fillColor('#475569')
-                .text(`${ac.origin || '-'} - ${ac.dest || '-'}`, cols.route.x, ty, { width: cols.route.w, lineBreak: false });
+            doc.font('Courier').fillColor(INK_MUTED)
+                .text(ac.wakeCategory || 'M', cols.wake.x, ty, { width: cols.wake.w, align: 'center', lineBreak: false });
 
-            // Gate & Squawk
-            doc.fillColor('#475569').text(ac.gate || '-', cols.gate.x, ty, { width: cols.gate.w, lineBreak: false });
-            doc.fillColor(ac.squawk === '7700' ? '#dc2626' : '#64748b')
-                .font(ac.squawk === '7700' ? 'Helvetica-Bold' : 'Helvetica')
+            doc.fillColor(INK)
+                .text(`${ac.origin || '-'}-${ac.dest || '-'}`, cols.route.x, ty, { width: cols.route.w, lineBreak: false });
+
+            doc.fillColor(INK_MUTED)
+                .text(ac.gate || '-', cols.gate.x, ty, { width: cols.gate.w, lineBreak: false });
+
+            doc.font(ac.squawk === '7700' ? 'Courier-Bold' : 'Courier')
+                .fillColor(ac.squawk === '7700' ? ALERT_INK : INK_MUTED)
                 .text(ac.squawk || '-', cols.squawk.x, ty, { width: cols.squawk.w, lineBreak: false });
 
-            // Type mini badge
-            const isArr = ac.type === 'ARRIVAL';
-            drawRoundedRect(doc, cols.type.x, y + 5, 26, 10.5, 3).fill(isArr ? '#dcfce7' : '#dbeafe');
-            doc.font('Helvetica-Bold').fontSize(6).fillColor(isArr ? '#15803d' : '#1d4ed8')
-                .text(isArr ? 'ARR' : 'DEP', cols.type.x, y + 7.5, { width: 26, align: 'center', lineBreak: false });
+            doc.font('Courier').fillColor(INK)
+                .text(ac.type === 'ARRIVAL' ? 'ARR' : 'DEP', cols.type.x, ty, { width: cols.type.w, lineBreak: false });
 
-            // Status color pill
-            const st = getStatusStyle(ac);
-            drawRoundedRect(doc, cols.status.x + 2, y + 4, cols.status.w - 4, 12, 4).fillAndStroke(st.bg, st.border);
-            doc.font('Helvetica-Bold').fontSize(6.2).fillColor(st.fg)
-                .text(st.label, cols.status.x + 4, y + 7.4, { width: cols.status.w - 8, align: 'center', ellipsis: true, lineBreak: false });
+            doc.font(isAlert || isDiverted ? 'Courier-Bold' : 'Courier')
+                .fillColor(isAlert ? ALERT_INK : INK)
+                .text(statusText, cols.status.x, ty, { width: cols.status.w, ellipsis: true, lineBreak: false });
 
-            // Telemetry numbers
-            doc.font('Helvetica').fontSize(7.2).fillColor('#334155');
-            doc.text(Math.round(Number(ac.altitude) || 0).toLocaleString('en-US'), cols.alt.x, ty, { width: cols.alt.w, align: 'right', lineBreak: false });
-            doc.text(`${Math.round(Number(ac.speed) || 0)}k`, cols.spd.x, ty, { width: cols.spd.w, align: 'right', lineBreak: false });
-            doc.text(`${String(Math.round(Number(ac.heading) || 0) % 360).padStart(3, '0')}°`, cols.hdg.x, ty, { width: cols.hdg.w, align: 'right', lineBreak: false });
+            doc.font('Courier').fillColor(INK)
+                .text(Math.round(Number(ac.altitude) || 0).toLocaleString('en-US'), cols.alt.x, ty, { width: cols.alt.w, align: 'right', lineBreak: false })
+                .text(`${Math.round(Number(ac.speed) || 0)}KT`, cols.spd.x, ty, { width: cols.spd.w, align: 'right', lineBreak: false })
+                .text(`${String(Math.round(Number(ac.heading) || 0) % 360).padStart(3, '0')}°`, cols.hdg.x, ty, { width: cols.hdg.w, align: 'right', lineBreak: false });
 
-            // Visual mini fuel progress bar + %
-            const fuelPct = getFuelPercent(ac);
-            const fColor = (Number(ac.fuel) || 0) < 60 ? '#ef4444' : (Number(ac.fuel) || 0) < 120 ? '#f59e0b' : '#10b981';
-            const barX = cols.fuel.x + 4;
-            const barW = 42;
-            drawRoundedRect(doc, barX, y + 7.5, barW, 5, 2.5).fill('#e2e8f0');
-            if (fuelPct > 0) {
-                drawRoundedRect(doc, barX, y + 7.5, Math.max(3, (fuelPct / 100) * barW), 5, 2.5).fill(fColor);
-            }
-            doc.font('Helvetica-Bold').fontSize(6.5).fillColor(fColor === '#ef4444' ? '#b91c1c' : '#475569')
-                .text(`${fuelPct}%`, barX + barW + 4, ty + 0.3, { width: 24, align: 'right', lineBreak: false });
+            doc.font(lowFuel ? 'Courier-Bold' : 'Courier')
+                .fillColor(lowFuel ? ALERT_INK : INK)
+                .text(`${fuelSec}s/${fuelPct}%`, cols.fuel.x, ty, { width: cols.fuel.w, align: 'right', lineBreak: false });
 
-            // Runway, Action time, Duration
-            doc.font('Helvetica').fontSize(7.2).fillColor('#334155')
+            doc.font('Courier').fillColor(INK)
                 .text(ac.targetRunway || '-', cols.rwy.x, ty, { width: cols.rwy.w, align: 'center', lineBreak: false });
-            doc.fillColor('#64748b')
-                .text(formatUtcTime(ac.actionTime), cols.action.x, ty, { width: cols.action.w, align: 'center', lineBreak: false });
-            doc.fillColor('#334155')
+
+            doc.fillColor(INK_MUTED)
+                .text(formatUtcTime(ac.actionTime), cols.end.x, ty, { width: cols.end.w, align: 'center', lineBreak: false });
+
+            doc.fillColor(INK)
                 .text(formatDuration(getDurationSec(ac, nowMs)), cols.dur.x, ty, { width: cols.dur.w, align: 'right', lineBreak: false });
 
             y += ROW_H;
         });
     }
 
-    // --- FOOTERS ON EVERY PAGE ---
+    // Bottom heavy rule closing the ledger
+    doc.moveTo(LEFT, y).lineTo(RIGHT, y).lineWidth(0.9).strokeColor(INK).stroke();
+
+    // =========================================================================
+    // SECTION IV — OFFICIAL ENDORSEMENT & CERTIFICATION BLOCK
+    // =========================================================================
+    if (y + 72 > 554) {
+        doc.addPage({ size: 'LETTER', layout: 'landscape', margin: 0 });
+        drawContHeader();
+        y = 66;
+    } else {
+        y += 14;
+    }
+
+    doc.font('Courier-Bold').fontSize(7).fillColor(INK)
+        .text('SECTION IV.  CERTIFICATION & ENDORSEMENT', LEFT, y, { lineBreak: false });
+    y += 10;
+
+    doc.rect(LEFT, y, WIDTH, 44).lineWidth(0.5).strokeColor(RULE_MID).stroke();
+    doc.font('Courier').fontSize(6.5).fillColor(INK_MUTED);
+    doc.text('DUTY CONTROLLER SIGNATURE: ____________________________', LEFT + 10, y + 11, { lineBreak: false });
+    doc.text('SUPERVISOR VERIFICATION:   ____________________________', LEFT + 382, y + 11, { lineBreak: false });
+    doc.text('DATE / TIME (UTC):         ____________________________', LEFT + 10, y + 27, { lineBreak: false });
+    const remarkNote = completed.length >= 100 ? 'END OF LOG (LATEST 100 CLOSED SHOWN)' : 'END OF OFFICIAL OPERATIONS LOG';
+    doc.font('Courier-Bold').fillColor(INK)
+        .text(`REMARKS: ${remarkNote}`, LEFT + 382, y + 27, { lineBreak: false });
+
+    // =========================================================================
+    // RUNNING FOOTER ON EVERY PAGE
+    // =========================================================================
     const range = doc.bufferedPageRange();
-    const note = completed.length >= 100 ? '  •  Showing latest 100 closed flights' : '';
     for (let i = range.start; i < range.start + range.count; i++) {
         doc.switchToPage(i);
-        doc.rect(LEFT, 570, WIDTH, 0.75).fill('#cbd5e1');
-        doc.font('Helvetica').fontSize(7.2).fillColor('#64748b')
-            .text(`ATC Command Center  •  Operations Log Report${note}`, LEFT, 578, { lineBreak: false });
-        doc.text(GENERATED_STR, LEFT, 578, { width: WIDTH, align: 'center', lineBreak: false });
-        doc.font('Helvetica-Bold').fillColor('#334155')
-            .text(`Page ${i + 1} of ${range.count}`, LEFT, 578, { width: WIDTH, align: 'right', lineBreak: false });
+        doc.moveTo(LEFT, 566).lineTo(RIGHT, 566).lineWidth(0.6).strokeColor(RULE_DARK).stroke();
+        doc.font('Courier').fontSize(6.5).fillColor(INK_LIGHT)
+            .text('FORM ATC-OPS-01  |  TRACON-01 OFFICIAL OPERATIONS RECORD', LEFT, 574, { lineBreak: false });
+        doc.text(`GENERATED: ${GENERATED_STR}`, LEFT, 574, { width: WIDTH, align: 'center', lineBreak: false });
+        doc.font('Courier-Bold').fillColor(INK)
+            .text(`PAGE ${i + 1} OF ${range.count}`, LEFT, 574, { width: WIDTH, align: 'right', lineBreak: false });
     }
 
     doc.end();

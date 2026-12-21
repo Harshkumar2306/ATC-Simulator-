@@ -277,15 +277,32 @@ io.use((socket, next) => {
 
 const CONTROLLERS_ROOM = 'atc-controllers';
 const VOICE_ROOM = 'atc-voice';
-const voicePeers = new Map(); // socketId -> { id, name, speaking }
+const voicePeers = new Map(); // socketId -> { id, name, speaking, listening, micOn }
 
 const sanitizeName = (val) => {
     const clean = String(val || '').replace(/[\r\n\t]/g, ' ').trim().slice(0, 32);
     return clean || 'Controller';
 };
 
+const getOnlineControllersCount = () => {
+    return io.sockets.adapter.rooms.get(CONTROLLERS_ROOM)?.size || 0;
+};
+
+const broadcastVoiceMeta = () => {
+    const peers = Array.from(voicePeers.values());
+    const listeningCount = peers.filter(p => p.listening).length;
+    const micCount = peers.filter(p => p.micOn).length;
+    io.to(CONTROLLERS_ROOM).emit('voice:meta', {
+        onlineControllers: getOnlineControllersCount(),
+        voiceCount: peers.length,
+        listeningCount,
+        micCount
+    });
+};
+
 const broadcastVoicePeers = () => {
     io.to(CONTROLLERS_ROOM).emit('voice:peers', Array.from(voicePeers.values()));
+    broadcastVoiceMeta();
 };
 
 const leaveVoiceChannel = (socket) => {
@@ -309,6 +326,7 @@ io.on('connection', (socket) => {
     if (socket.data.role === 'CONTROLLER') {
         socket.join(CONTROLLERS_ROOM);
         socket.emit('voice:peers', Array.from(voicePeers.values()));
+        broadcastVoiceMeta();
     }
 
     // Per-socket command rate limiter (max 25 commands / sec)
@@ -337,25 +355,51 @@ io.on('connection', (socket) => {
         }
     });
 
-    // --- Live Controller-to-Controller Voice Signaling (WebRTC Mesh) ---
+    // --- Live Controller-to-Controller Voice Signaling (WebRTC Mesh + Listen-Only Support) ---
     socket.on('voice:join', (payload) => {
         if (socket.data.role !== 'CONTROLLER') {
             socket.emit('commandError', { message: 'Voice comms are restricted to controllers.' });
             return;
         }
         const name = sanitizeName(payload?.name);
+        const micOn = Boolean(payload?.micOn);
+        const listening = payload?.listening === undefined ? true : Boolean(payload.listening);
         const alreadyIn = voicePeers.has(socket.id);
-        voicePeers.set(socket.id, { id: socket.id, name, speaking: false });
+        voicePeers.set(socket.id, {
+            id: socket.id,
+            name,
+            speaking: false,
+            listening,
+            micOn
+        });
         socket.join(VOICE_ROOM);
 
         // Provide current peer list so joiner initiates WebRTC connections
         const others = Array.from(voicePeers.values()).filter(p => p.id !== socket.id);
         socket.emit('voice:existing-peers', others);
         if (!alreadyIn) {
-            socket.to(VOICE_ROOM).emit('voice:peer-joined', { id: socket.id, name });
-            game.log(`Radio: ${name} joined voice frequency.`, 'INFO');
+            socket.to(VOICE_ROOM).emit('voice:peer-joined', { id: socket.id, name, listening, micOn });
+            game.log(`Radio: ${name} joined voice frequency (${micOn ? 'mic & speaker' : 'listening'}).`, 'INFO');
         }
         broadcastVoicePeers();
+    });
+
+    socket.on('voice:state', (payload) => {
+        const peer = voicePeers.get(socket.id);
+        if (!peer || !payload) return;
+        let changed = false;
+        if (typeof payload.micOn === 'boolean' && peer.micOn !== payload.micOn) {
+            peer.micOn = payload.micOn;
+            if (!peer.micOn && peer.speaking) {
+                peer.speaking = false;
+            }
+            changed = true;
+        }
+        if (typeof payload.listening === 'boolean' && peer.listening !== payload.listening) {
+            peer.listening = payload.listening;
+            changed = true;
+        }
+        if (changed) broadcastVoicePeers();
     });
 
     socket.on('voice:leave', () => {
@@ -372,7 +416,7 @@ io.on('connection', (socket) => {
     socket.on('voice:speaking', (payload) => {
         const peer = voicePeers.get(socket.id);
         if (!peer) return;
-        const isSpeaking = Boolean(payload?.speaking);
+        const isSpeaking = Boolean(payload?.speaking) && peer.micOn;
         if (peer.speaking !== isSpeaking) {
             peer.speaking = isSpeaking;
             broadcastVoicePeers();
@@ -402,7 +446,7 @@ io.on('connection', (socket) => {
     socket.on('voice:audio', (payload) => {
         if (socket.data.role !== 'CONTROLLER' || !payload) return;
         const sender = voicePeers.get(socket.id);
-        if (!sender) return;
+        if (!sender || !sender.micOn) return;
         const { pcm, sampleRate } = payload;
         if (!pcm || typeof pcm !== 'object' || Array.isArray(pcm)) return;
         const byteLen = pcm.byteLength || pcm.length || 0;
@@ -418,6 +462,9 @@ io.on('connection', (socket) => {
 
     socket.on('disconnect', () => {
         leaveVoiceChannel(socket);
+        if (socket.data.role === 'CONTROLLER') {
+            broadcastVoiceMeta();
+        }
         console.log(`Client disconnected: ${socket.id}`);
     });
 });

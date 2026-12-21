@@ -68,6 +68,7 @@ function toInt16Array(pcm) {
 class VoiceEngine {
     constructor() {
         this.active = false;
+        this.micEnabled = false;
         this.localStream = null;
         this.peers = new Map(); // peerId -> RTCPeerConnection
         this.p2pConnected = new Set(); // peerIds with connected WebRTC P2P
@@ -233,6 +234,12 @@ class VoiceEngine {
             this.refreshStatus();
             try {
                 const pc = this.ensurePeerConnection(from);
+                // Polite-peer glare resolution when both users toggle Mic simultaneously
+                if (pc.signalingState !== 'stable') {
+                    const isPolite = String(socket.id || '') < String(from);
+                    if (!isPolite) return;
+                    await pc.setLocalDescription({ type: 'rollback' });
+                }
                 await pc.setRemoteDescription(new RTCSessionDescription(sdp));
                 await this.flushPendingIce(from, pc);
                 const answer = await pc.createAnswer();
@@ -369,11 +376,26 @@ class VoiceEngine {
     async createPeerAndOffer(peerId) {
         try {
             const pc = this.ensurePeerConnection(peerId);
+            if (!this.localStream && pc.getTransceivers().length === 0) {
+                // Ensure listen-only peers still negotiate an incoming audio channel
+                pc.addTransceiver('audio', { direction: 'recvonly' });
+            }
             const offer = await pc.createOffer();
             await pc.setLocalDescription(offer);
             socket.emit('voice:offer', { to: peerId, sdp: pc.localDescription });
         } catch (err) {
             console.error('Failed creating WebRTC offer:', err);
+        }
+    }
+
+    async renegotiatePeer(peerId, pc) {
+        if (!this.active || !pc || pc.signalingState !== 'stable') return;
+        try {
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            socket.emit('voice:offer', { to: peerId, sdp: pc.localDescription });
+        } catch (err) {
+            console.warn('Voice renegotiation failed:', err);
         }
     }
 
@@ -476,7 +498,7 @@ class VoiceEngine {
             this.speaking = false;
 
             this.scriptProcessor.onaudioprocess = (e) => {
-                if (!this.active) return;
+                if (!this.active || !this.micEnabled) return;
                 const input = e.inputBuffer.getChannelData(0);
                 let sum = 0;
                 for (let i = 0; i < input.length; i++) {
@@ -514,65 +536,7 @@ class VoiceEngine {
         }
     }
 
-    async join(name) {
-        if (this.active) return true;
-        this.bindSocketListeners();
-
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-            const msg = 'Live microphone requires HTTPS (or localhost) and a modern browser.';
-            this.onError?.(msg);
-            return false;
-        }
-
-        try {
-            const stream = await navigator.mediaDevices.getUserMedia({
-                audio: {
-                    echoCancellation: true,
-                    noiseSuppression: true,
-                    autoGainControl: true
-                },
-                video: false
-            });
-            this.localStream = stream;
-            this.active = true;
-            this.joinedAt = Date.now();
-            this.startCapturePipeline(stream);
-            this.refreshStatus();
-
-            if (this.statusTimer) clearInterval(this.statusTimer);
-            this.statusTimer = setInterval(() => {
-                if (!this.active) return;
-                this.refreshStatus();
-            }, 700);
-
-            socket.emit('voice:join', { name });
-            return true;
-        } catch (err) {
-            let msg = 'Microphone access denied. Allow mic permission in browser settings.';
-            if (err?.name === 'NotFoundError') {
-                msg = 'No microphone device detected.';
-            }
-            this.onError?.(msg);
-            this.leave();
-            return false;
-        }
-    }
-
-    rename(name) {
-        if (this.active) {
-            socket.emit('voice:rename', { name });
-        }
-    }
-
-    leave() {
-        const wasActive = this.active;
-        this.active = false;
-
-        if (this.statusTimer) {
-            clearInterval(this.statusTimer);
-            this.statusTimer = null;
-        }
-
+    stopCapturePipeline() {
         if (this.scriptProcessor) {
             this.scriptProcessor.onaudioprocess = null;
             try { this.scriptProcessor.disconnect(); } catch { /* noop */ }
@@ -590,16 +554,158 @@ class VoiceEngine {
             this.captureCtx.close().catch(() => {});
         }
         this.captureCtx = null;
+
+        if (this.localStream) {
+            this.localStream.getTracks().forEach((track) => track.stop());
+            this.localStream = null;
+        }
+        if (this.speaking) {
+            this.speaking = false;
+            this.onLocalSpeaking?.(false);
+            if (socket.connected) {
+                socket.emit('voice:speaking', { speaking: false });
+            }
+        }
+    }
+
+    async enableMic() {
+        if (!this.active || this.micEnabled) return true;
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+            const msg = 'Live microphone requires HTTPS (or localhost) and a modern browser.';
+            this.onError?.(msg);
+            return false;
+        }
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                    echoCancellation: true,
+                    noiseSuppression: true,
+                    autoGainControl: true
+                },
+                video: false
+            });
+            // If user muted speaker / left while permission dialog was open, stop immediately
+            if (!this.active) {
+                stream.getTracks().forEach((track) => track.stop());
+                return false;
+            }
+            this.localStream = stream;
+            this.micEnabled = true;
+            this.startCapturePipeline(stream);
+
+            const audioTrack = stream.getAudioTracks()[0];
+            if (audioTrack) {
+                for (const [peerId, pc] of this.peers.entries()) {
+                    const transceiver = pc.getTransceivers().find(
+                        (t) => t.sender?.track?.kind === 'audio' || t.receiver?.track?.kind === 'audio'
+                    );
+                    if (transceiver) {
+                        await transceiver.sender.replaceTrack(audioTrack).catch(() => {});
+                        try { transceiver.direction = 'sendrecv'; } catch { /* noop */ }
+                    } else {
+                        pc.addTrack(audioTrack, stream);
+                    }
+                    this.renegotiatePeer(peerId, pc);
+                }
+            }
+
+            if (socket.connected) {
+                socket.emit('voice:state', { micOn: true, listening: true });
+            }
+            this.refreshStatus();
+            return true;
+        } catch (err) {
+            let msg = 'Microphone access denied. You can still listen to others with Speaker ON.';
+            if (err?.name === 'NotFoundError') {
+                msg = 'No microphone device detected. Listen-only mode stays active.';
+            }
+            this.onError?.(msg);
+            this.micEnabled = false;
+            if (socket.connected && this.active) {
+                socket.emit('voice:state', { micOn: false, listening: true });
+            }
+            return false;
+        }
+    }
+
+    disableMic() {
+        if (!this.micEnabled && !this.localStream) return;
+        this.micEnabled = false;
+        this.stopCapturePipeline();
+
+        for (const pc of this.peers.values()) {
+            const senders = pc.getSenders();
+            for (const sender of senders) {
+                if (sender.track === null || sender.track?.kind === 'audio') {
+                    sender.replaceTrack(null).catch(() => {});
+                }
+            }
+        }
+        if (this.active && socket.connected) {
+            socket.emit('voice:state', { micOn: false, listening: true });
+        }
+        this.refreshStatus();
+    }
+
+    async setMicEnabled(enabled) {
+        if (!this.active) return false;
+        if (enabled) {
+            return this.enableMic();
+        }
+        this.disableMic();
+        return true;
+    }
+
+    async join(name, withMic = false) {
+        if (this.active) {
+            await this.setMicEnabled(withMic);
+            return true;
+        }
+        this.bindSocketListeners();
+
+        this.active = true;
+        this.micEnabled = false;
+        this.joinedAt = Date.now();
+        this.refreshStatus();
+
+        if (this.statusTimer) clearInterval(this.statusTimer);
+        this.statusTimer = setInterval(() => {
+            if (!this.active) return;
+            this.refreshStatus();
+        }, 700);
+
+        socket.emit('voice:join', { name, micOn: false, listening: true });
+
+        if (withMic) {
+            await this.enableMic();
+        }
+        return true;
+    }
+
+    rename(name) {
+        if (this.active) {
+            socket.emit('voice:rename', { name });
+        }
+    }
+
+    leave() {
+        const wasActive = this.active;
+        this.active = false;
+        this.micEnabled = false;
+
+        if (this.statusTimer) {
+            clearInterval(this.statusTimer);
+            this.statusTimer = null;
+        }
+
+        this.stopCapturePipeline();
+
         if (this.playbackCtx) {
             this.playbackCtx.close().catch(() => {});
             this.playbackCtx = null;
         }
         this.remotePlayHeads.clear();
 
-        if (this.localStream) {
-            this.localStream.getTracks().forEach((track) => track.stop());
-            this.localStream = null;
-        }
         for (const peerId of Array.from(this.peers.keys())) {
             this.closePeer(peerId);
         }
@@ -607,10 +713,6 @@ class VoiceEngine {
         this.setPlaybackBlocked(false);
         this.setStatus('off');
 
-        if (this.speaking) {
-            this.speaking = false;
-            this.onLocalSpeaking?.(false);
-        }
         if (wasActive && socket.connected) {
             socket.emit('voice:leave');
         }

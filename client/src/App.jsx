@@ -20,7 +20,8 @@ import {
   MicOff,
   AlertCircle,
   X,
-  Users
+  Users,
+  Headphones
 } from 'lucide-react';
 
 function App() {
@@ -33,11 +34,15 @@ function App() {
   const [micOn, setMicOn] = useState(false);
   const [localSpeaking, setLocalSpeaking] = useState(false);
   const [voicePeers, setVoicePeers] = useState([]);
+  const [voiceMeta, setVoiceMeta] = useState({ onlineControllers: 0, voiceCount: 0, listeningCount: 0, micCount: 0 });
   const [voiceMode, setVoiceMode] = useState('off'); // 'off' | 'waiting' | 'connecting' | 'p2p' | 'relay'
   const [playbackBlocked, setPlaybackBlocked] = useState(false);
   const [operatorName, setOperatorName] = useState(() => localStorage.getItem('atc_operator_name') || 'Controller');
   const [showNameEditor, setShowNameEditor] = useState(false);
   const [nameDraft, setNameDraft] = useState(() => localStorage.getItem('atc_operator_name') || '');
+  const voicePanelRef = useRef(null);
+  const operatorNameRef = useRef(operatorName);
+  const micOnRef = useRef(micOn);
   const [toast, setToast] = useState(null); // { message, tone: 'error' | 'info' }
   const toastTimerRef = useRef(null);
   const [viewMode, setViewMode] = useState(() => {
@@ -81,15 +86,52 @@ function App() {
     };
   }, [showToast]);
 
-  // Strict Simultaneous Gate: live voice active ONLY when BOTH Mic AND Speaker are ON
-  const voiceActive = viewMode === 'controller' && connected && micOn && !muted;
   useEffect(() => {
-    if (voiceActive) {
-      voice.join(operatorName);
+    operatorNameRef.current = operatorName;
+  }, [operatorName]);
+
+  useEffect(() => {
+    micOnRef.current = micOn;
+  }, [micOn]);
+
+  // Speaker ON joins voice immediately in listen-only mode (no mic prompt needed); Mic toggles transmit independently
+  const voiceJoined = viewMode === 'controller' && connected && !muted;
+  const micActive = voiceJoined && micOn;
+  useEffect(() => {
+    if (voiceJoined) {
+      voice.join(operatorNameRef.current, micOnRef.current);
     } else {
       voice.leave();
     }
-  }, [voiceActive, operatorName]);
+  }, [voiceJoined]);
+
+  useEffect(() => {
+    if (voiceJoined) {
+      voice.setMicEnabled(micOn);
+    }
+  }, [voiceJoined, micOn]);
+
+  // Unlock Web Audio on the listener's first tap anywhere so listen-only mode plays right away
+  useEffect(() => {
+    if (!voiceJoined) return;
+    const onFirstGesture = () => {
+      voice.unlockAudio();
+    };
+    window.addEventListener('pointerdown', onFirstGesture, { once: true, passive: true });
+    return () => window.removeEventListener('pointerdown', onFirstGesture);
+  }, [voiceJoined]);
+
+  // Close Radio Room popover when clicking outside
+  useEffect(() => {
+    if (!showNameEditor) return;
+    const onDocClick = (e) => {
+      if (voicePanelRef.current && !voicePanelRef.current.contains(e.target)) {
+        setShowNameEditor(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [showNameEditor]);
 
   useEffect(() => {
     const token = localStorage.getItem('atc_token');
@@ -101,6 +143,7 @@ function App() {
     const onDisconnect = () => {
       setConnected(false);
       setVoicePeers([]);
+      setVoiceMeta({ onlineControllers: 0, voiceCount: 0, listeningCount: 0, micCount: 0 });
       voice.leave();
     };
     const onConnectError = (err) => {
@@ -135,6 +178,16 @@ function App() {
         voice.updatePeers(peers, socket.id);
       }
     };
+    const onVoiceMeta = (meta) => {
+      if (meta && typeof meta === 'object') {
+        setVoiceMeta({
+          onlineControllers: Number(meta.onlineControllers) || 0,
+          voiceCount: Number(meta.voiceCount) || 0,
+          listeningCount: Number(meta.listeningCount) || 0,
+          micCount: Number(meta.micCount) || 0
+        });
+      }
+    };
 
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
@@ -145,6 +198,7 @@ function App() {
     socket.on('logsCleared', onLogsCleared);
     socket.on('commandError', onCommandError);
     socket.on('voice:peers', onVoicePeers);
+    socket.on('voice:meta', onVoiceMeta);
 
     // Throttle React DOM re-renders to 2 FPS to prevent CPU burnout
     const uiInterval = setInterval(() => {
@@ -179,6 +233,7 @@ function App() {
       socket.off('logsCleared', onLogsCleared);
       socket.off('commandError', onCommandError);
       socket.off('voice:peers', onVoicePeers);
+      socket.off('voice:meta', onVoiceMeta);
       clearInterval(uiInterval);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
@@ -235,6 +290,7 @@ function App() {
     setGameState(null);
     setLogs([]);
     setVoicePeers([]);
+    setVoiceMeta({ onlineControllers: 0, voiceCount: 0, listeningCount: 0, micCount: 0 });
     setSelectedAircraftId(null);
   };
 
@@ -245,7 +301,7 @@ function App() {
     if (nextMuted) {
       if (micOn) {
         setMicOn(false);
-        showToast('Speaker muted — live voice disconnected.', 'info');
+        showToast('Speaker muted — mic closed & left voice channel.', 'info');
       }
     } else {
       voice.unlockAudio();
@@ -254,8 +310,17 @@ function App() {
   };
 
   const toggleMic = () => {
+    // Opening Mic while Speaker is muted seamlessly opens BOTH so you're never blocked
     if (!micOn && muted) {
-      showToast('Open Speaker too — live voice works only when both Mic & Speaker are ON.', 'info');
+      voice.unlockAudio();
+      sound.setMuted(false);
+      setMuted(false);
+      setMicOn(true);
+      sound.playClick();
+      if (!operatorName || operatorName === 'Controller') {
+        setNameDraft(operatorName === 'Controller' ? '' : operatorName);
+        setShowNameEditor(true);
+      }
       return;
     }
     const next = !micOn;
@@ -303,11 +368,14 @@ function App() {
   const activeRA = conflicts.filter(c => c.type === 'RA').length;
   const activeTA = conflicts.filter(c => c.type === 'TA').length;
 
+  const listenersOfMe = voicePeers.filter(p => p.id !== socket.id && p.listening).length;
+  const onlineControllers = Math.max(voiceMeta.onlineControllers, voicePeers.length, connected ? 1 : 0);
+
   const activeSpeakers = voicePeers.filter(p => p.speaking);
   const speakingLabel = activeSpeakers.length > 0
     ? activeSpeakers.map(p => (p.id === socket.id ? `${p.name} (You)` : p.name)).join(', ') +
       (activeSpeakers.length === 1 ? ' is saying...' : ' are speaking...')
-    : localSpeaking && voiceActive
+    : localSpeaking && micActive
     ? `${operatorName} (You) is saying...`
     : null;
 
@@ -356,63 +424,145 @@ function App() {
             </div>
           )}
 
-          {/* Voice Frequency Peer Count / Name Button */}
-          <div className="relative">
+          {/* Voice Frequency Peer Count / Live Listeners Popover */}
+          <div className="relative" ref={voicePanelRef}>
             <button
               onClick={() => {
                 setNameDraft(operatorName);
                 setShowNameEditor(v => !v);
               }}
-              aria-label="Set controller radio name"
-              title={`Radio ID: ${operatorName} (click to edit)`}
+              aria-label="Open live radio room and edit controller name"
+              title={`${onlineControllers} joined • ${listenersOfMe} listening to you (click for details & name)`}
               className={`flex items-center gap-1.5 px-2 py-1 rounded border text-[10px] font-mono transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 ${
-                voiceActive
+                micActive
                   ? 'border-sky-600/70 bg-sky-950/50 text-sky-300'
-                  : voicePeers.length > 0
+                  : voiceJoined && listenersOfMe > 0
                   ? 'border-emerald-700/60 bg-emerald-950/40 text-emerald-300'
                   : 'border-slate-800 text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
               }`}
             >
               <Users size={12} />
-              <span className="max-w-[90px] truncate hidden sm:inline">{operatorName}</span>
-              {voicePeers.length > 0 && (
-                <span className="px-1 rounded bg-emerald-600/30 text-emerald-200 font-bold">{voicePeers.length}</span>
-              )}
+              <span className="max-w-[80px] truncate hidden sm:inline">{operatorName}</span>
+              <span className="px-1 rounded bg-slate-800 text-slate-200 font-bold" title="Controllers joined">
+                {onlineControllers}
+              </span>
+              <span
+                className={`flex items-center gap-0.5 px-1 rounded font-bold ${
+                  listenersOfMe > 0
+                    ? 'bg-emerald-600/30 text-emerald-300'
+                    : 'bg-slate-800/70 text-slate-500'
+                }`}
+                title={`${listenersOfMe} ${listenersOfMe === 1 ? 'person' : 'people'} listening to you`}
+              >
+                <Headphones size={10} />
+                <span>{listenersOfMe}</span>
+              </span>
             </button>
 
             {showNameEditor && (
-              <form
-                onSubmit={saveOperatorName}
-                className="absolute right-0 mt-2 w-60 bg-slate-950/95 border border-slate-700 rounded-xl p-3 shadow-2xl z-40 space-y-2 backdrop-blur-md"
-              >
-                <div className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
-                  Your Radio Name
+              <div className="absolute right-0 mt-2 w-72 bg-slate-950/95 border border-slate-700 rounded-xl p-3 shadow-2xl z-40 space-y-3 backdrop-blur-md">
+                {/* Live Frequency Summary */}
+                <div className="grid grid-cols-3 gap-1.5 text-center font-mono">
+                  <div className="bg-slate-900/90 border border-slate-800 rounded-lg py-1.5 px-1">
+                    <div className="text-sm font-bold text-slate-100 leading-none">{onlineControllers}</div>
+                    <div className="text-[9px] text-slate-500 uppercase mt-1">Joined</div>
+                  </div>
+                  <div className="bg-emerald-950/40 border border-emerald-900/60 rounded-lg py-1.5 px-1">
+                    <div className="text-sm font-bold text-emerald-300 leading-none">{listenersOfMe}</div>
+                    <div className="text-[9px] text-emerald-400/80 uppercase mt-1">Listening</div>
+                  </div>
+                  <div className="bg-sky-950/40 border border-sky-900/60 rounded-lg py-1.5 px-1">
+                    <div className="text-sm font-bold text-sky-300 leading-none">{voiceMeta.micCount}</div>
+                    <div className="text-[9px] text-sky-400/80 uppercase mt-1">Mic On</div>
+                  </div>
                 </div>
-                <input
-                  type="text"
-                  autoFocus
-                  maxLength={32}
-                  value={nameDraft}
-                  onChange={(e) => setNameDraft(e.target.value)}
-                  placeholder="e.g. Harsh Kumar"
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-emerald-500"
-                />
-                <div className="flex justify-end gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowNameEditor(false)}
-                    className="px-2 py-1 text-[10px] font-mono text-slate-400 hover:text-white"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-mono font-bold"
-                  >
-                    Save
-                  </button>
+
+                {/* Your Status */}
+                <div className="flex items-center justify-between text-[10px] font-mono bg-slate-900/70 border border-slate-800/80 rounded-lg px-2.5 py-1.5">
+                  <span className="text-slate-400">Your Mode</span>
+                  <span className={`font-bold ${
+                    micActive
+                      ? 'text-sky-300'
+                      : voiceJoined
+                      ? 'text-emerald-300'
+                      : 'text-slate-500'
+                  }`}>
+                    {micActive ? 'TALK & LISTEN' : voiceJoined ? 'LISTEN ONLY' : 'MUTED'}
+                  </span>
                 </div>
-              </form>
+
+                {/* Who is on Frequency */}
+                <div className="space-y-1.5">
+                  <div className="text-[9px] font-mono uppercase tracking-wider text-slate-500">
+                    On Frequency ({voicePeers.length})
+                  </div>
+                  {voicePeers.length === 0 ? (
+                    <div className="text-[10px] font-mono text-slate-500 bg-slate-900/40 border border-slate-800/60 rounded-lg px-2.5 py-2">
+                      No one listening yet — open Speaker to join.
+                    </div>
+                  ) : (
+                    <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
+                      {voicePeers.map((peer) => {
+                        const isMe = peer.id === socket.id;
+                        return (
+                          <div
+                            key={peer.id}
+                            className="flex items-center justify-between gap-2 text-[10px] font-mono bg-slate-900/70 border border-slate-800/80 rounded-lg px-2 py-1.5"
+                          >
+                            <span className="truncate text-slate-200">
+                              {peer.name}
+                              {isMe && <span className="text-slate-500"> (You)</span>}
+                            </span>
+                            {peer.speaking ? (
+                              <span className="shrink-0 px-1.5 py-0.5 rounded bg-emerald-600/30 text-emerald-300 font-bold text-[9px]">
+                                SPEAKING
+                              </span>
+                            ) : peer.micOn ? (
+                              <span className="shrink-0 px-1.5 py-0.5 rounded bg-sky-600/25 text-sky-300 font-bold text-[9px]">
+                                MIC ON
+                              </span>
+                            ) : (
+                              <span className="shrink-0 px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 text-[9px]">
+                                LISTENING
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Name Editor */}
+                <form onSubmit={saveOperatorName} className="pt-2 border-t border-slate-800 space-y-2">
+                  <div className="text-[9px] font-mono uppercase tracking-wider text-slate-400">
+                    Your Radio Name
+                  </div>
+                  <input
+                    type="text"
+                    maxLength={32}
+                    value={nameDraft}
+                    onChange={(e) => setNameDraft(e.target.value)}
+                    placeholder="e.g. Harsh Kumar"
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-100 focus:outline-none focus:border-emerald-500"
+                  />
+                  <div className="flex justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowNameEditor(false)}
+                      className="px-2 py-1 text-[10px] font-mono text-slate-400 hover:text-white"
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-mono font-bold"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </form>
+              </div>
             )}
           </div>
 
@@ -433,29 +583,29 @@ function App() {
             <span>{paused ? 'RESUME' : 'PAUSE'}</span>
           </button>
 
-          {/* Live Voice Mic Button (active only when Speaker is also ON) */}
+          {/* Live Voice Mic Button (independent from Speaker — clicking Mic while muted auto-opens both) */}
           <div className="flex items-center gap-1">
             <button
               onClick={toggleMic}
-              aria-label={voiceActive ? 'Disable live microphone' : 'Enable live microphone'}
+              aria-label={micActive ? 'Mute microphone (keep listening)' : 'Open microphone'}
               title={
-                muted
-                  ? 'Turn Speaker ON first to use live voice comms'
-                  : voiceActive
-                  ? 'Live voice active — click to close mic'
-                  : 'Open Mic to talk with other controllers on frequency'
+                micActive
+                  ? 'Mic ON (click to switch to listen-only)'
+                  : voiceJoined
+                  ? 'Listening only — click to open Mic and talk'
+                  : 'Open Mic & Speaker together to talk'
               }
               className={`p-1.5 rounded border transition-all focus:outline-none focus-visible:ring-1 focus-visible:ring-sky-400 ${
-                voiceActive
+                micActive
                   ? localSpeaking
                     ? 'border-emerald-400 bg-emerald-600/30 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.5)]'
                     : 'border-sky-500/80 bg-sky-950/60 text-sky-300 shadow-[0_0_10px_rgba(56,189,248,0.25)]'
                   : 'border-slate-800 text-slate-500 hover:text-slate-300 hover:border-slate-700'
               }`}
             >
-              {voiceActive ? <Mic size={14} /> : <MicOff size={14} />}
+              {micActive ? <Mic size={14} /> : <MicOff size={14} />}
             </button>
-            {voiceActive && voiceMode !== 'off' && (
+            {voiceJoined && voiceMode !== 'off' && (
               <span
                 title={
                   voiceMode === 'p2p'
@@ -464,7 +614,7 @@ function App() {
                     ? 'Server-relayed audio (works across mobile 4G/5G & Wi-Fi)'
                     : voiceMode === 'connecting'
                     ? 'Negotiating voice connection...'
-                    : 'Waiting for another controller to open Mic & Speaker'
+                    : 'Waiting for another controller to open Speaker'
                 }
                 className={`px-1.5 py-0.5 rounded border text-[9px] font-mono font-bold uppercase tracking-wider ${
                   voiceMode === 'p2p'
@@ -487,11 +637,11 @@ function App() {
             )}
           </div>
 
-          {/* Speaker Button */}
+          {/* Speaker Button (listen-only when Mic is OFF) */}
           <button
             onClick={toggleMute}
-            aria-label={muted ? 'Unmute speaker' : 'Mute speaker'}
-            title={muted ? 'Unmute Speaker (M)' : 'Mute Speaker (also turns off live voice)'}
+            aria-label={muted ? 'Unmute speaker and listen' : 'Mute speaker'}
+            title={muted ? 'Open Speaker to listen to others (M)' : micActive ? 'Mute Speaker (also closes Mic)' : 'Listening to frequency — click to mute (M)'}
             className={`p-1.5 rounded border transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400 ${
               muted
                 ? 'border-slate-800 text-slate-500 hover:text-slate-300 hover:border-slate-700'
@@ -581,7 +731,7 @@ function App() {
           )}
 
           {/* Mobile Autoplay Unlock Prompt */}
-          {voiceActive && playbackBlocked && (
+          {voiceJoined && playbackBlocked && (
             <button
               onClick={() => voice.unlockAudio()}
               className="absolute top-14 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-amber-950/95 hover:bg-amber-900 border border-amber-400/80 text-amber-100 px-4 py-1.5 rounded-full shadow-xl text-[11px] font-mono font-bold transition-colors animate-fade-slide"

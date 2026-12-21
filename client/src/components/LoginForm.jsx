@@ -7,14 +7,17 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
     const [error, setError] = useState('');
     const [nameError, setNameError] = useState('');
     const [shakeName, setShakeName] = useState(false);
-    const [operatorName, setOperatorName] = useState(() => localStorage.getItem('atc_operator_name') || '');
+    const [operatorName, setOperatorName] = useState(() => {
+        const saved = (localStorage.getItem('atc_operator_name') || '').trim();
+        return saved.toLowerCase() === 'controller' ? '' : saved;
+    });
     const [serverState, setServerState] = useState('probing'); // 'probing' | 'waking' | 'online' | 'offline'
     const [activeFlights, setActiveFlights] = useState(null);
     const [utcTime, setUtcTime] = useState(() => new Date().toISOString().slice(11, 19));
     const nameInputRef = useRef(null);
 
     const trimmedName = operatorName.trim();
-    const isNameValid = trimmedName.length > 0;
+    const isNameValid = trimmedName.length >= 2;
 
     // Live UTC tower clock
     useEffect(() => {
@@ -78,7 +81,11 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
         if (loading) return;
 
         if (!isNameValid) {
-            triggerNameError('Enter your name to start the simulation.');
+            triggerNameError(
+                trimmedName.length === 0
+                    ? 'Name is required to start the simulation.'
+                    : 'Please enter at least 2 characters.'
+            );
             return;
         }
 
@@ -214,65 +221,75 @@ const LoginForm = ({ onLoginSuccess, onGuestLogin }) => {
                             htmlFor="controller-name-input"
                             className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-400 px-0.5"
                         >
-                            <span>Your Name</span>
-                            <span className="text-emerald-400">Required</span>
+                            <span>Your Name *</span>
+                            <span className={isNameValid ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                                {isNameValid ? 'Ready' : 'Required'}
+                            </span>
                         </label>
                         <div className={`relative ${shakeName ? 'animate-shake' : ''}`}>
                             <User className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${
-                                nameError ? 'text-red-400' : 'text-slate-500'
+                                nameError ? 'text-red-400' : isNameValid ? 'text-emerald-400' : 'text-slate-500'
                             }`} />
                             <input
                                 ref={nameInputRef}
                                 id="controller-name-input"
                                 type="text"
                                 required
+                                minLength={2}
                                 value={operatorName}
                                 onChange={(e) => {
                                     setOperatorName(e.target.value);
-                                    if (nameError && e.target.value.trim().length > 0) {
+                                    if (nameError && e.target.value.trim().length >= 2) {
                                         setNameError('');
                                     }
                                 }}
                                 maxLength={32}
-                                placeholder="e.g. Harsh Kumar"
+                                placeholder="Enter your name (required)"
                                 aria-label="Controller name (required)"
                                 aria-invalid={Boolean(nameError)}
                                 className={`w-full bg-slate-950/85 border rounded-xl pl-9 pr-3 py-2.5 text-sm font-mono text-slate-100 placeholder-slate-600 focus:outline-none transition-colors ${
                                     nameError
                                         ? 'border-red-500/80 focus:border-red-400'
+                                        : isNameValid
+                                        ? 'border-emerald-500/60 focus:border-emerald-400'
                                         : 'border-slate-700/80 focus:border-emerald-500/80'
                                 }`}
                             />
                         </div>
-                        {nameError && (
+                        {nameError ? (
                             <p className="text-[11px] font-mono text-red-400 flex items-center gap-1.5 px-0.5">
                                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                                 <span>{nameError}</span>
                             </p>
-                        )}
+                        ) : !isNameValid ? (
+                            <p className="text-[10px] font-mono text-slate-500 px-0.5">
+                                Minimum 2 characters required to unlock Start Simulation.
+                            </p>
+                        ) : null}
                     </div>
 
                     <button
                         type="submit"
-                        disabled={loading}
+                        disabled={loading || !isNameValid}
+                        aria-disabled={loading || !isNameValid}
                         className={`group w-full px-5 py-3.5 text-white rounded-xl transition-all flex items-center justify-between gap-3 ${
-                            isNameValid
-                                ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 shadow-[0_0_24px_rgba(16,185,129,0.25)] hover:shadow-[0_0_32px_rgba(16,185,129,0.4)] transform hover:-translate-y-0.5'
-                                : 'bg-slate-800/90 border border-slate-700 text-slate-400 hover:bg-slate-800'
-                        } disabled:opacity-60`}
+                            isNameValid && !loading
+                                ? 'bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 shadow-[0_0_24px_rgba(16,185,129,0.25)] hover:shadow-[0_0_32px_rgba(16,185,129,0.4)] transform hover:-translate-y-0.5 cursor-pointer'
+                                : 'bg-slate-800/70 border border-slate-700/80 text-slate-500 opacity-70 cursor-not-allowed'
+                        }`}
                     >
                         <div className="text-left">
                             <div className="text-sm font-black uppercase tracking-wider">
                                 {loading ? 'Initializing...' : 'Start Simulation'}
                             </div>
                             <div className={`text-[11px] font-normal mt-0.5 ${
-                                isNameValid ? 'text-emerald-100/80' : 'text-slate-500'
+                                isNameValid && !loading ? 'text-emerald-100/80' : 'text-slate-500'
                             }`}>
-                                {isNameValid ? 'Enter Control Tower' : 'Enter your name above first'}
+                                {isNameValid ? 'Enter Control Tower' : 'Locked — enter your name first'}
                             </div>
                         </div>
                         <div className={`p-2 rounded-lg transition-colors ${
-                            isNameValid ? 'bg-white/15 group-hover:bg-white/25' : 'bg-slate-900/70'
+                            isNameValid && !loading ? 'bg-white/15 group-hover:bg-white/25' : 'bg-slate-900/60'
                         }`}>
                             <PlaneTakeoff className="w-5 h-5" />
                         </div>

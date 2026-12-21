@@ -10,8 +10,8 @@ export const socket = io(SOCKET_URL, {
     autoConnect: false,
 });
 
-export const connectSocket = (token) => {
-    socket.auth = { token };
+export const connectSocket = (token, name) => {
+    socket.auth = name ? { token, name } : { token };
     socket.connect();
 };
 

@@ -277,6 +277,7 @@ io.use((socket, next) => {
 
 const CONTROLLERS_ROOM = 'atc-controllers';
 const VOICE_ROOM = 'atc-voice';
+const onlineControllers = new Map(); // socketId -> { id, name }
 const voicePeers = new Map(); // socketId -> { id, name, speaking, listening, micOn }
 
 const sanitizeName = (val) => {
@@ -285,7 +286,22 @@ const sanitizeName = (val) => {
 };
 
 const getOnlineControllersCount = () => {
-    return io.sockets.adapter.rooms.get(CONTROLLERS_ROOM)?.size || 0;
+    return onlineControllers.size || (io.sockets.adapter.rooms.get(CONTROLLERS_ROOM)?.size || 0);
+};
+
+const buildControllersList = () => {
+    const list = [];
+    for (const [id, ctrl] of onlineControllers.entries()) {
+        const vp = voicePeers.get(id);
+        list.push({
+            id,
+            name: vp?.name || ctrl.name,
+            speaking: Boolean(vp?.speaking),
+            listening: Boolean(vp?.listening),
+            micOn: Boolean(vp?.micOn)
+        });
+    }
+    return list;
 };
 
 const broadcastVoiceMeta = () => {
@@ -298,6 +314,7 @@ const broadcastVoiceMeta = () => {
         listeningCount,
         micCount
     });
+    io.to(CONTROLLERS_ROOM).emit('controllers:list', buildControllersList());
 };
 
 const broadcastVoicePeers = () => {
@@ -322,12 +339,24 @@ io.on('connection', (socket) => {
     socket.emit('gameState', game.getState());
     socket.emit('initialLogs', game.logs);
 
-    // Track controllers in their own room so they can see who is on frequency / speaking
+    // Track controllers in their own room so everyone sees who is joined & speaking (even while muted)
     if (socket.data.role === 'CONTROLLER') {
+        const initialName = sanitizeName(socket.handshake.auth?.name);
+        onlineControllers.set(socket.id, { id: socket.id, name: initialName });
         socket.join(CONTROLLERS_ROOM);
         socket.emit('voice:peers', Array.from(voicePeers.values()));
         broadcastVoiceMeta();
     }
+
+    socket.on('controller:rename', (payload) => {
+        if (socket.data.role !== 'CONTROLLER') return;
+        const clean = sanitizeName(payload?.name);
+        const ctrl = onlineControllers.get(socket.id);
+        if (ctrl) ctrl.name = clean;
+        const vp = voicePeers.get(socket.id);
+        if (vp) vp.name = clean;
+        broadcastVoicePeers();
+    });
 
     // Per-socket command rate limiter (max 25 commands / sec)
     let cmdCount = 0;
@@ -362,6 +391,8 @@ io.on('connection', (socket) => {
             return;
         }
         const name = sanitizeName(payload?.name);
+        const ctrl = onlineControllers.get(socket.id);
+        if (ctrl) ctrl.name = name;
         const micOn = Boolean(payload?.micOn);
         const listening = payload?.listening === undefined ? true : Boolean(payload.listening);
         const alreadyIn = voicePeers.has(socket.id);
@@ -407,9 +438,11 @@ io.on('connection', (socket) => {
     });
 
     socket.on('voice:rename', (payload) => {
+        const clean = sanitizeName(payload?.name);
+        const ctrl = onlineControllers.get(socket.id);
+        if (ctrl) ctrl.name = clean;
         const peer = voicePeers.get(socket.id);
-        if (!peer) return;
-        peer.name = sanitizeName(payload?.name);
+        if (peer) peer.name = clean;
         broadcastVoicePeers();
     });
 
@@ -461,6 +494,7 @@ io.on('connection', (socket) => {
     });
 
     socket.on('disconnect', () => {
+        onlineControllers.delete(socket.id);
         leaveVoiceChannel(socket);
         if (socket.data.role === 'CONTROLLER') {
             broadcastVoiceMeta();

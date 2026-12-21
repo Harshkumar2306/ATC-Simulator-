@@ -34,6 +34,7 @@ function App() {
   const [micOn, setMicOn] = useState(false);
   const [localSpeaking, setLocalSpeaking] = useState(false);
   const [voicePeers, setVoicePeers] = useState([]);
+  const [controllersList, setControllersList] = useState([]);
   const [voiceMeta, setVoiceMeta] = useState({ onlineControllers: 0, voiceCount: 0, listeningCount: 0, micCount: 0 });
   const [playbackBlocked, setPlaybackBlocked] = useState(false);
   const [operatorName, setOperatorName] = useState(() => localStorage.getItem('atc_operator_name') || 'Controller');
@@ -131,13 +132,14 @@ function App() {
   useEffect(() => {
     const token = localStorage.getItem('atc_token');
     if (token) {
-      connectSocket(token);
+      connectSocket(token, localStorage.getItem('atc_operator_name') || 'Controller');
     }
 
     const onConnect = () => setConnected(true);
     const onDisconnect = () => {
       setConnected(false);
       setVoicePeers([]);
+      setControllersList([]);
       setVoiceMeta({ onlineControllers: 0, voiceCount: 0, listeningCount: 0, micCount: 0 });
       voice.leave();
     };
@@ -183,6 +185,9 @@ function App() {
         });
       }
     };
+    const onControllersList = (list) => {
+      if (Array.isArray(list)) setControllersList(list);
+    };
 
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
@@ -194,6 +199,7 @@ function App() {
     socket.on('commandError', onCommandError);
     socket.on('voice:peers', onVoicePeers);
     socket.on('voice:meta', onVoiceMeta);
+    socket.on('controllers:list', onControllersList);
 
     // Throttle React DOM re-renders to 2 FPS to prevent CPU burnout
     const uiInterval = setInterval(() => {
@@ -229,6 +235,7 @@ function App() {
       socket.off('commandError', onCommandError);
       socket.off('voice:peers', onVoicePeers);
       socket.off('voice:meta', onVoiceMeta);
+      socket.off('controllers:list', onControllersList);
       clearInterval(uiInterval);
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     };
@@ -267,7 +274,7 @@ function App() {
     setNameDraft(clean);
     localStorage.setItem('atc_token', token);
     localStorage.setItem('atc_operator_name', clean);
-    connectSocket(token);
+    connectSocket(token, clean);
     setViewMode('controller');
   };
 
@@ -285,6 +292,7 @@ function App() {
     setGameState(null);
     setLogs([]);
     setVoicePeers([]);
+    setControllersList([]);
     setVoiceMeta({ onlineControllers: 0, voiceCount: 0, listeningCount: 0, micCount: 0 });
     setSelectedAircraftId(null);
   };
@@ -338,6 +346,9 @@ function App() {
     setOperatorName(clean);
     localStorage.setItem('atc_operator_name', clean);
     voice.rename(clean);
+    if (socket.connected) {
+      socket.emit('controller:rename', { name: clean });
+    }
     setShowNameEditor(false);
     showToast(`Radio ID set to "${clean}".`, 'info');
   };
@@ -364,7 +375,8 @@ function App() {
   const activeTA = conflicts.filter(c => c.type === 'TA').length;
 
   const listenersOfMe = voicePeers.filter(p => p.id !== socket.id && p.listening).length;
-  const onlineControllers = Math.max(voiceMeta.onlineControllers, voicePeers.length, connected ? 1 : 0);
+  const onlineControllers = Math.max(voiceMeta.onlineControllers, controllersList.length, voicePeers.length, connected ? 1 : 0);
+  const displayedControllers = controllersList.length > 0 ? controllersList : voicePeers;
 
   const activeSpeakers = voicePeers.filter(p => p.speaking);
   const speakingLabel = activeSpeakers.length > 0
@@ -486,18 +498,18 @@ function App() {
                   </span>
                 </div>
 
-                {/* Who is on Frequency */}
+                {/* All Joined Controllers (including muted) */}
                 <div className="space-y-1.5">
                   <div className="text-[9px] font-mono uppercase tracking-wider text-slate-500">
-                    On Frequency ({voicePeers.length})
+                    Joined Controllers ({displayedControllers.length})
                   </div>
-                  {voicePeers.length === 0 ? (
+                  {displayedControllers.length === 0 ? (
                     <div className="text-[10px] font-mono text-slate-500 bg-slate-900/40 border border-slate-800/60 rounded-lg px-2.5 py-2">
-                      No one listening yet — open Speaker to join.
+                      No controllers connected yet.
                     </div>
                   ) : (
                     <div className="max-h-36 overflow-y-auto space-y-1 pr-0.5">
-                      {voicePeers.map((peer) => {
+                      {displayedControllers.map((peer) => {
                         const isMe = peer.id === socket.id;
                         return (
                           <div
@@ -516,9 +528,13 @@ function App() {
                               <span className="shrink-0 px-1.5 py-0.5 rounded bg-sky-600/25 text-sky-300 font-bold text-[9px]">
                                 MIC ON
                               </span>
-                            ) : (
-                              <span className="shrink-0 px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 text-[9px]">
+                            ) : peer.listening ? (
+                              <span className="shrink-0 px-1.5 py-0.5 rounded bg-emerald-950/60 border border-emerald-800/50 text-emerald-300 text-[9px]">
                                 LISTENING
+                              </span>
+                            ) : (
+                              <span className="shrink-0 px-1.5 py-0.5 rounded bg-slate-800 text-slate-500 text-[9px]">
+                                MUTED
                               </span>
                             )}
                           </div>
